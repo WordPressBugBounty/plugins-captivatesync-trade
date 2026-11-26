@@ -2,8 +2,8 @@
 Contributors: Kieran McKeefery, Mark Asquith, Captivate Audio Ltd
 Tags: podcast, podcasting, podcaster, itunes, captivate, CaptivateFM, powerpress, blubrry, Buzzsprout, Libsyn
 Requires at least: 5.7.0
-Tested up to: 7.1
-Stable tag: 3.3.3
+Tested up to: 7.1.4
+Stable tag: 3.3.4
 
 Captivate Sync™ is a WordPress plugin maintained and developed by Captivate, part of the Rebel Base Media family. With our background in Podcast Websites, WordPress development and podcast hosting, hundreds of independent podcasters trust Captivate Sync™ and Captivate to power their podcast brands everyday.
 
@@ -99,6 +99,12 @@ To install Captivate Sync™ manually, please follow these steps:
 2. List of your episodes that are synced to your website.
 
 == Changelog ==
+
+= 3.3.4 =
+* Released on 16/11/2026
+* Bug Fix: Fixed an issue where the featured image alt text was incorrectly escaped as a URL instead of displaying the episode title when using Captivate artwork.
+* Bug Fix: Fixed an issue where episode artwork was not displayed in the shortcode Load More results when Use Artwork as Featured Image was enabled.
+* Improvement: Refactored the episode list shortcode and AJAX Load More functionality to improve performance, reduce redundant database queries, and eliminate duplicated rendering logic.
 
 = 3.3.3 =
 * Released on 21/09/2026

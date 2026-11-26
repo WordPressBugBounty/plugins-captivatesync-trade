@@ -514,7 +514,16 @@ if ( ! class_exists( 'CFMH_Hosting_Front' ) ) :
 		}
 
 		/**
-		 * Use artwork as featured image
+		 * Check whether this is a frontend or AJAX request.
+		 * @since 3.3.4
+		 */
+		private static function is_frontend_request() {
+			return ! is_admin() || wp_doing_ajax();
+		}
+
+
+		/**
+		 * Use artwork as featured image.
 		 *
 		 * @since 3.0
 		 */
@@ -522,60 +531,146 @@ if ( ! class_exists( 'CFMH_Hosting_Front' ) ) :
 
 			$post_id = get_the_ID();
 
-			if ( ! is_admin() && 'captivate_podcast' == get_post_type( $post_id ) ) {
+			if (
+				! $post_id ||
+				! self::is_frontend_request() ||
+				'captivate_podcast' !== get_post_type( $post_id )
+			) {
+				return $image;
+			}
 
-				$cfm_show_id = get_post_meta( $post_id, 'cfm_show_id', true );
-				$use_artwork = cfm_get_show_info( $cfm_show_id, 'use_artwork_as_featured_image' );
+			$cfm_show_id = get_post_meta( $post_id, 'cfm_show_id', true );
 
-				if ( '1' == $use_artwork || ('if_empty' == $use_artwork && !has_post_thumbnail($post_id)) ) {
-					$cfm_episode_artwork = get_post_meta( $post_id, 'cfm_episode_artwork', true );
-					$cfm_episode_artwork = ( $cfm_episode_artwork ) ? $cfm_episode_artwork : cfm_get_show_artwork( $cfm_show_id, $size = 'full' );
+			$use_artwork = cfm_get_show_info(
+				$cfm_show_id,
+				'use_artwork_as_featured_image'
+			);
 
-					$image = array();
-					$image[0] = $cfm_episode_artwork;
-					$image[1] = 1400;
-					$image[2] = 1400;
+			if (
+				'1' === $use_artwork ||
+				(
+					'if_empty' === $use_artwork &&
+					! has_post_thumbnail( $post_id )
+				)
+			) {
+
+				$artwork = get_post_meta(
+					$post_id,
+					'cfm_episode_artwork',
+					true
+				);
+
+				$artwork = $artwork
+					? $artwork
+					: cfm_get_show_artwork( $cfm_show_id, 'full' );
+
+				if ( $artwork ) {
+
+					$image = array(
+						esc_url( $artwork ),
+						1400,
+						1400,
+					);
 				}
 			}
 
 			return $image;
 		}
+
+
+		/**
+		 * Filter has_post_thumbnail().
+		 */
 		public static function filter_has_post_thumbnail( $has_thumbnail, $post_id ) {
 
 			if ( ! $post_id ) {
+
 				global $post;
-				$post_id = $post->ID;
+
+				$post_id = isset( $post->ID ) ? $post->ID : 0;
 			}
 
-			if ( ! is_admin() && 'captivate_podcast' === get_post_type( $post_id ) ) {
+			if (
+				! $post_id ||
+				! self::is_frontend_request() ||
+				'captivate_podcast' !== get_post_type( $post_id )
+			) {
+				return $has_thumbnail;
+			}
 
-				$cfm_show_id = get_post_meta( $post_id, 'cfm_show_id', true );
-				$use_artwork = cfm_get_show_info( $cfm_show_id, 'use_artwork_as_featured_image' );
+			$cfm_show_id = get_post_meta( $post_id, 'cfm_show_id', true );
 
-				if ( '1' === $use_artwork || 'if_empty' === $use_artwork ) {
-					return true;
+			$use_artwork = cfm_get_show_info(
+				$cfm_show_id,
+				'use_artwork_as_featured_image'
+			);
+
+			if ( '1' === $use_artwork || 'if_empty' === $use_artwork ) {
+
+				if ( 'if_empty' === $use_artwork && $has_thumbnail ) {
+					return $has_thumbnail;
 				}
+
+				return true;
 			}
 
 			return $has_thumbnail;
 		}
-		public static function default_post_thumbnail_html( $html, $post_id, $post_thumbnail_id, $size, $attr ) {
 
-			if ( ! is_admin() && 'captivate_podcast' == get_post_type( $post_id ) ) {
 
-				$cfm_show_id = get_post_meta( $post_id, 'cfm_show_id', true );
-				$cfm_episode_artwork = get_post_meta( $post_id, 'cfm_episode_artwork', true );
-				$cfm_episode_artwork = ( $cfm_episode_artwork ) ? $cfm_episode_artwork : cfm_get_show_artwork( $cfm_show_id, $size = 'full' );
-				$use_artwork = cfm_get_show_info( $cfm_show_id, 'use_artwork_as_featured_image' );
+		/**
+		 * Use Captivate artwork as default thumbnail HTML.
+		 */
+		public static function default_post_thumbnail_html(
+			$html,
+			$post_id,
+			$post_thumbnail_id,
+			$size,
+			$attr
+		) {
 
-				if ( '1' == $use_artwork || 'if_empty' == $use_artwork ) {
-					if ( $html == '' ) {
-						return sprintf("<img src=\"%s\" alt=\"%s\" />", esc_url( $cfm_episode_artwork ), esc_url( get_the_title() ) );
-					}
-				}
+			if (
+				! self::is_frontend_request() ||
+				'captivate_podcast' !== get_post_type( $post_id )
+			) {
+				return $html;
 			}
 
-			return $html;
+			$cfm_show_id = get_post_meta( $post_id, 'cfm_show_id', true );
+
+			$use_artwork = cfm_get_show_info(
+				$cfm_show_id,
+				'use_artwork_as_featured_image'
+			);
+
+			if ( ! in_array( $use_artwork, array( '1', 'if_empty' ), true ) ) {
+				return $html;
+			}
+
+			// Respect the existing featured image.
+			if ( 'if_empty' === $use_artwork && $post_thumbnail_id ) {
+				return $html;
+			}
+
+			$artwork = get_post_meta(
+				$post_id,
+				'cfm_episode_artwork',
+				true
+			);
+
+			$artwork = $artwork
+				? $artwork
+				: cfm_get_show_artwork( $cfm_show_id, 'full' );
+
+			if ( ! $artwork ) {
+				return $html;
+			}
+
+			return sprintf(
+				'<img src="%s" alt="%s" />',
+				esc_url( $artwork ),
+				esc_attr( get_the_title( $post_id ) )
+			);
 		}
 
 		/**

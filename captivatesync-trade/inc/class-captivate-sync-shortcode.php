@@ -32,270 +32,622 @@ class CFM_Hosting_Shortcode {
 		endif;
 	}
 
+
+	/**
+	* Normalize episode shortcode attributes.
+	* @since 3.3.4
+	*/
+	private static function normalize_episodes_atts( $atts ) {
+
+		$defaults = array(
+			'show_id'                 => '',
+			'episode_id'              => '',
+			'layout'                  => 'list',
+			'columns'                 => '3',
+			'title'                   => 'show',
+			'title_tag'               => 'h2',
+			'se_num'                  => 'default',
+			'title_color'             => '',
+			'title_hover_color'       => '',
+			'image'                   => 'show',
+			'image_size'              => 'large',
+			'player'                  => 'above_content',
+			'link'                    => 'show',
+			'link_text'               => 'Listen to this episode',
+			'link_text_color'         => '',
+			'link_text_hover_color'   => '',
+			'content'                 => 'show',
+			'content_length'          => 55,
+			'order'                   => 'DESC',
+			'items'                   => 10,
+			'pagination'              => 'numbers',
+			'exclude'                 => 'no',
+			'load_more_text'          => 'Load More',
+			'load_more_class'         => '',
+		);
+
+		$a = shortcode_atts( $defaults, $atts, 'episodes_list' );
+
+		// Sanitize IDs.
+		$a['show_id'] = sanitize_text_field( $a['show_id'] );
+		$a['episode_id'] = sanitize_text_field( $a['episode_id'] );
+
+		// Sanitize text attributes.
+		$text_attributes = array(
+			'layout',
+			'title',
+			'title_tag',
+			'se_num',
+			'image',
+			'image_size',
+			'player',
+			'link',
+			'content',
+			'pagination',
+			'exclude',
+			'order',
+		);
+
+		foreach ( $text_attributes as $attribute ) {
+			$a[ $attribute ] = sanitize_key( $a[ $attribute ] );
+		}
+
+		$a['link_text'] = sanitize_text_field( $a['link_text'] );
+		$a['load_more_text'] = sanitize_text_field( $a['load_more_text'] );
+		$a['load_more_class'] = sanitize_html_class( $a['load_more_class'] );
+
+		// Sanitize colors.
+		$color_attributes = array(
+			'title_color',
+			'title_hover_color',
+			'link_text_color',
+			'link_text_hover_color',
+		);
+
+		foreach ( $color_attributes as $attribute ) {
+			$a[ $attribute ] = sanitize_hex_color( $a[ $attribute ] ) ?: '';
+		}
+
+		// Numeric attributes.
+		$a['columns'] = min( 6, max( 1, absint( $a['columns'] ) ) );
+		$a['items'] = max( 1, absint( $a['items'] ) );
+		$a['content_length'] = max( 1, absint( $a['content_length'] ) );
+
+		// Validate allowed values.
+		$allowed = array(
+			'layout' => array( 'list', 'grid' ),
+			'title_tag' => array( 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'div', 'p' ),
+			'image' => array( 'show', 'hide', 'left', 'right', 'above_title', 'below_title' ),
+			'player' => array( 'above_content', 'below_content', 'hide' ),
+			'content' => array( 'show', 'hide', 'excerpt', 'fulltext' ),
+			'pagination' => array( 'numbers', 'show', 'load_more', 'hide' ),
+			'order' => array( 'asc', 'desc', 'episodes' ),
+		);
+
+		foreach ( $allowed as $attribute => $values ) {
+
+			if ( ! in_array( $a[ $attribute ], $values, true ) ) {
+
+				$a[ $attribute ] = $defaults[ $attribute ];
+			}
+		}
+
+		return $a;
+	}
+
+
+	/**
+	 * Get episode IDs from shortcode attributes.
+	 * @since 3.3.4
+	 */
+	private static function get_episodes_ids( $a ) {
+
+		$show_ids = array_values(
+			array_unique(
+				array_filter(
+					array_map(
+						'sanitize_text_field',
+						explode( ',', $a['show_id'] )
+					)
+				)
+			)
+		);
+
+		$episode_ids = array_values(
+			array_unique(
+				array_filter(
+					array_map( 'absint', explode( ',', $a['episode_id'] ) )
+				)
+			)
+		);
+
+		$podcasts = ! empty( $episode_ids )
+			? cfm_get_show_ids()
+			: $show_ids;
+
+		$podcasts = array_values(
+			array_unique(
+				array_filter(
+					array_map(
+						'sanitize_text_field',
+						(array) $podcasts
+					)
+				)
+			)
+		);
+
+		return array(
+			'shows'    => $podcasts,
+			'episodes' => $episode_ids,
+		);
+	}
+
+
+	/**
+	 * Build the shared episodes query.
+	 *
+	 * Used by both the shortcode and AJAX Load More.
+	 *
+	 * @since 3.3.4
+	 */
+	private static function get_episodes_query( $a, $paged = 1 ) {
+
+		$ids = self::get_episodes_ids( $a );
+
+		if ( empty( $ids['shows'] ) ) {
+			return new WP_Query(
+				array(
+					'post__in' => array( 0 ),
+				)
+			);
+		}
+
+		$orderby = (
+			'episodes' === $a['order'] &&
+			! empty( $ids['episodes'] )
+		)
+			? 'post__in'
+			: 'date';
+
+		$query_args = array(
+			'post_type'              => 'captivate_podcast',
+			'post_status'            => 'publish',
+			'posts_per_page'         => $a['items'],
+			'orderby'                => $orderby,
+			'order'                  => ( 'episodes' === $a['order'] ) ? 'asc' : $a['order'],
+			'paged'                  => max( 1, absint( $paged ) ),
+			'ignore_sticky_posts'    => true,
+			'update_post_meta_cache' => true,
+			'update_post_term_cache' => false,
+			'no_found_rows'          => ( 'hide' === $a['pagination'] ),
+			'meta_query'             => array(
+				'relation' => 'AND',
+
+				array(
+					'key'     => 'cfm_show_id',
+					'value'   => $ids['shows'],
+					'compare' => 'IN',
+				),
+
+				array(
+					'relation' => 'OR',
+
+					array(
+						'key'     => 'cfm_episode_website_active',
+						'value'   => '1',
+						'compare' => '=',
+					),
+
+					array(
+						'key'     => 'cfm_episode_website_active',
+						'compare' => 'NOT EXISTS',
+					),
+				),
+
+				array(
+					'key'     => 'cfm_episode_status',
+					'value'   => array( 'Exclusive', 'Early Access', 'Expired' ),
+					'compare' => 'NOT IN',
+				),
+
+				// Exclude private episodes.
+				array(
+					'relation' => 'OR',
+
+					array(
+						'key'     => 'cfm_episode_private',
+						'value'   => '1',
+						'compare' => '!=',
+					),
+
+					array(
+						'key'     => 'cfm_episode_private',
+						'compare' => 'NOT EXISTS',
+					),
+				),
+			),
+		);
+
+		// Selected episode IDs.
+		if ( ! empty( $ids['episodes'] ) ) {
+			$query_args['post__in'] = $ids['episodes'];
+		}
+
+		/*
+		* Exclude the first matching episode.
+		*
+		* Using post__not_in instead of offset keeps
+		* WordPress pagination counts accurate.
+		*/
+		if ( 'yes' === $a['exclude'] ) {
+
+			$first_args = $query_args;
+
+			$first_args['posts_per_page'] = 1;
+			$first_args['paged'] = 1;
+			$first_args['no_found_rows'] = true;
+			$first_args['fields'] = 'ids';
+
+			$first_episode = new WP_Query( $first_args );
+
+			if ( ! empty( $first_episode->posts ) ) {
+
+				$query_args['post__not_in'] = array(
+					absint( $first_episode->posts[0] ),
+				);
+			}
+
+			unset( $first_episode );
+		}
+
+		return new WP_Query( $query_args );
+	}
+
+
+	/**
+	 * Render an individual episode.
+	 *
+	 * Shared by initial shortcode and AJAX Load More.
+	 * @since 3.3.4
+	 */
+	private static function render_episode_item( $post_id, $a ) {
+
+		$output = '';
+
+		$post_id = absint( $post_id );
+
+		$has_thumbnail = has_post_thumbnail( $post_id );
+		$permalink = get_permalink( $post_id );
+		$episode_title = get_the_title( $post_id );
+
+		// Season and episode numbers.
+		$season_episode_number_enable = CFMH_Hosting_Settings::get_settings(
+			'season_episode_number_enable',
+			''
+		);
+
+		$cfm_show_id = get_post_meta(
+			$post_id,
+			'cfm_show_id',
+			true
+		);
+
+		$show_se_number_enable = cfm_get_show_info(
+			$cfm_show_id,
+			'season_episode_number_enable'
+		);
+
+		if (
+			'show' === $a['se_num'] &&
+			'1' !== $season_episode_number_enable &&
+			'1' !== $show_se_number_enable
+		) {
+			$episode_title = cfm_get_se_num_format( $post_id ) . $episode_title;
+		}
+
+		// Image positioning class.
+		$featured_image_class = (
+			$has_thumbnail &&
+			in_array( $a['image'], array( 'left', 'right' ), true ) &&
+			'list' === $a['layout']
+		)
+			? ' cfm-has-image-beside'
+			: '';
+
+		// Player.
+		$player = '';
+
+		if ( in_array( $a['player'], array( 'above_content', 'below_content' ), true ) ) {
+
+			$player = '<div class="cfm-episode-player">';
+			$player .= cfm_captivate_player( $post_id );
+			$player .= '</div>';
+		}
+
+		$output .= '<div class="cfm-episode-wrap' . esc_attr( $featured_image_class ) . '">';
+
+		// Image left.
+		if (
+			$has_thumbnail &&
+			'left' === $a['image'] &&
+			'list' === $a['layout']
+		) {
+
+			$output .= '<div class="cfm-episode-image-left">';
+			$output .= '<div class="cfm-episode-image">';
+			$output .= '<a href="' . esc_url( $permalink ) . '">';
+			$output .= get_the_post_thumbnail( $post_id, $a['image_size'] );
+			$output .= '</a></div>';
+			$output .= '</div><div class="cfm-episode-content-right">';
+		}
+
+		// Image right: content left.
+		if (
+			$has_thumbnail &&
+			'right' === $a['image'] &&
+			'list' === $a['layout']
+		) {
+			$output .= '<div class="cfm-episode-content-left">';
+		}
+
+		// Image above title.
+		if ( $has_thumbnail && 'above_title' === $a['image'] ) {
+
+			$output .= '<div class="cfm-episode-image">';
+			$output .= '<a href="' . esc_url( $permalink ) . '">';
+			$output .= get_the_post_thumbnail( $post_id, $a['image_size'] );
+			$output .= '</a></div>';
+		}
+
+		// Title.
+		if ( 'show' === $a['title'] ) {
+
+			$output .= '<div class="cfm-episode-title">';
+			$output .= '<' . $a['title_tag'] . '>';
+			$output .= '<a href="' . esc_url( $permalink ) . '">';
+			$output .= esc_html( $episode_title );
+			$output .= '</a></' . $a['title_tag'] . '>';
+			$output .= '</div>';
+		}
+
+		// Image below title.
+		if ( $has_thumbnail && 'below_title' === $a['image'] ) {
+
+			$output .= '<div class="cfm-episode-image">';
+			$output .= '<a href="' . esc_url( $permalink ) . '">';
+			$output .= get_the_post_thumbnail( $post_id, $a['image_size'] );
+			$output .= '</a></div>';
+		}
+
+		// Player above content.
+		if ( 'above_content' === $a['player'] ) {
+			$output .= $player;
+		}
+
+		// Excerpt.
+		if ( 'excerpt' === $a['content'] ) {
+
+			$output .= '<div class="cfm-episode-content">';
+			$output .= esc_html(
+				wp_trim_words(
+					get_the_excerpt( $post_id ),
+					$a['content_length'],
+					'...'
+				)
+			);
+			$output .= '</div>';
+		}
+
+		// Full content.
+		if ( 'fulltext' === $a['content'] ) {
+
+			$content = get_post_field( 'post_content', $post_id );
+
+			$output .= '<div class="cfm-episode-content">';
+			$output .= apply_filters( 'the_content', $content );
+			$output .= '</div>';
+		}
+
+		// Player below content.
+		if ( 'below_content' === $a['player'] ) {
+			$output .= $player;
+		}
+
+		// Permalink.
+		if ( 'show' === $a['link'] ) {
+
+			$output .= '<div class="cfm-episode-link">';
+			$output .= '<a href="' . esc_url( $permalink ) . '">';
+			$output .= esc_html( $a['link_text'] );
+			$output .= '</a></div>';
+		}
+
+		// Close image right layout.
+		if (
+			$has_thumbnail &&
+			'right' === $a['image'] &&
+			'list' === $a['layout']
+		) {
+
+			$output .= '</div>';
+			$output .= '<div class="cfm-episode-image-right">';
+			$output .= '<div class="cfm-episode-image">';
+			$output .= '<a href="' . esc_url( $permalink ) . '">';
+			$output .= get_the_post_thumbnail( $post_id, $a['image_size'] );
+			$output .= '</a></div></div>';
+		}
+
+		// Close image left layout.
+		if (
+			$has_thumbnail &&
+			'left' === $a['image'] &&
+			'list' === $a['layout']
+		) {
+			$output .= '</div>';
+		}
+
+		$output .= '</div>';
+
+		return $output;
+	}
+
+
 	/**
 	 * Shortcode - episodes list
 	 *
 	 * @since 2.0.1
 	 */
-    public static function episodes_list( $atts ) {
+	public static function episodes_list( $atts ) {
+
+		static $i = 0;
+		$i++;
+
+		$a = self::normalize_episodes_atts( $atts );
+
+		$ids = self::get_episodes_ids( $a );
+
+		if ( empty( $ids['shows'] ) || ( empty( $a['show_id'] ) && empty( $ids['episodes'] ) ) ) {
+			return '<div><p>Show doesn\'t exist. Please check your show/episode ID.</p></div>';
+		}
+
+		$paged = max(
+			1,
+			absint( get_query_var( 'paged' ) ),
+			absint( get_query_var( 'page' ) )
+		);
+
+		$episodes = self::get_episodes_query( $a, $paged );
+
+		if ( ! $episodes->have_posts() ) {
+
+			wp_reset_postdata();
+
+			return '<div><p>Nothing found. Please check your show/episode id.</p></div>';
+		}
+
+		// Hide season and episode numbers when requested.
+		if ( 'hide' === $a['se_num'] ) {
+			remove_action( 'the_title', 'CFMH_Hosting_Front::title_filter' );
+		}
 
 		$output = '';
-		static $i = 0; $i++;
 
-		// attributes
-		$a = shortcode_atts( array(
-			'show_id' 				=> '',
-			'episode_id' 			=> '',
-			'layout' 				=> 'list',
-			'columns' 				=> '3',
-			'title' 				=> 'show',
-			'title_tag' 			=> 'h2',
-			'se_num' 				=> 'default',
-			'title_color' 			=> '',
-			'title_hover_color' 	=> '',
-			'image' 				=> 'show',
-			'image_size' 			=> 'large',
-			'player' 				=> 'above_content',
-			'link' 					=> 'show',
-			'link_text' 			=> 'Listen to this episode',
-			'link_text_color' 		=> '',
-			'link_text_hover_color' => '',
-			'content' 				=> 'show',
-			'content_length' 		=> 55,
-			'order' 				=> 'DESC',
-			'items' 				=> 10,
-			'pagination' 			=> 'numbers',
-			'exclude' 				=> 'no',
-			'load_more_text' 		=> 'Load More',
-			'load_more_class' 		=> '',
-		), $atts );
+		// Layout classes.
+		$layout_class = ( 'grid' === $a['layout'] )
+			? 'cfm-episodes-grid'
+			: 'cfm-episodes-list';
 
-		$show_ids = ( '' != $a['show_id'] ) ? explode( ',', $a['show_id'] ) : array();
-		$episode_ids = ( '' != $a['episode_id'] ) ? explode( ',', $a['episode_id'] ) : array();
+		$column_class = ( 'grid' === $a['layout'] )
+			? ' cfm-episodes-cols-' . $a['columns']
+			: '';
 
-		$ids_array = array_unique(array_merge(
-			cfm_get_inactive_episodes(),
-			cfm_get_private_episodes(),
-			cfm_get_episode_ids_by_status(array('Exclusive', 'Early Access', 'Expired')),
-			cfm_get_episode_ids_by_type(array('exclusive', 'early'))
-		));
+		$output .= '<div id="cfm-shortcode-wrap-' . esc_attr( $i ) . '" class="cfm-shortcode-wrap">';
 
-		if ( ! empty($show_ids) || ! empty($episode_ids) ) :
+		// Custom colors.
+		$custom_css = '';
 
-			$paged = ( get_query_var('paged') ) ? absint(get_query_var('paged')) : 1;
-			$podcasts = ( ! empty( $episode_ids ) ) ? cfm_get_show_ids() : $show_ids;
-			$orderby = ( 'episodes' == $a['order'] ) ? 'post__in' : 'date';
+		$colors = array(
+			'title_color'           => ' .cfm-episode-title a',
+			'title_hover_color'     => ' .cfm-episode-title a:hover',
+			'link_text_color'       => ' .cfm-episode-link a',
+			'link_text_hover_color' => ' .cfm-episode-link a:hover',
+		);
 
-			$get_episodes = array(
-				'post_type'      => 'captivate_podcast',
-				'posts_per_page' => (int) $a['items'],
-				'orderby'		 => $orderby,
-				'order'          => $a['order'],
-				'post_status'    => array('publish'),
-				'meta_query'     => array(
-					'relation' => 'AND',
-					array(
-						'key'     => 'cfm_show_id',
-						'value'   => $podcasts,
-						'compare' => 'IN',
-					),
-					array(
-						'relation' => 'OR',
-						array(
-							'key'     => 'cfm_episode_website_active',
-							'value'   => '1',
-							'compare' => '='
-						),
-						array(
-							'key'     => 'cfm_episode_website_active',
-							'compare' => 'NOT EXISTS',
-						),
-					),
-					array(
-						'key'     => 'cfm_episode_status',
-						'value'   => array('Exclusive', 'Early Access', 'Expired'),
-						'compare' => 'NOT IN',
-					)
-				),
-				'paged' => $paged,
+		foreach ( $colors as $attribute => $selector ) {
+
+			if ( ! empty( $a[ $attribute ] ) ) {
+
+				$custom_css .= '#cfm-episodes-' . $i . $selector . '{color:' . $a[ $attribute ] . ';}';
+			}
+		}
+
+		if ( ! empty( $custom_css ) ) {
+			$output .= '<style>' . $custom_css . '</style>';
+		}
+
+		$output .= '<div id="cfm-episodes-' . esc_attr( $i ) . '" class="' . esc_attr( $layout_class . $column_class ) . '">';
+
+		// Render episodes.
+		while ( $episodes->have_posts() ) {
+
+			$episodes->the_post();
+
+			$output .= self::render_episode_item(
+				get_the_ID(),
+				$a
 			);
+		}
 
-			// display only selected episodes.
-			if ( ! empty( $episode_ids ) ) {
-				$get_episodes['post__in'] = $episode_ids;
-			}
+		$output .= '</div>';
 
-			// exclude first episode.
-			if ( $a['exclude'] == 'yes' ) {
-				$get_episodes['offset'] = 1;
-			}
+		// Pagination.
+		if ( $episodes->max_num_pages > 1 ) {
 
-			$episodes = new WP_Query( $get_episodes );
+			if ( in_array( $a['pagination'], array( 'numbers', 'show' ), true ) ) {
 
-			if ( $episodes->have_posts() ) :
+				$pagination = paginate_links(
+					array(
+						'base'      => str_replace(
+							999999999,
+							'%#%',
+							esc_url( get_pagenum_link( 999999999 ) )
+						),
+						'format'    => '?paged=%#%',
+						'current'   => $paged,
+						'total'     => $episodes->max_num_pages,
+						'mid_size'  => 1,
+						'prev_text' => __( 'Previous', 'captivate' ),
+						'next_text' => __( 'Next', 'captivate' ),
+						'type'      => 'list',
+					)
+				);
 
-				$season_episode_number_enable = CFMH_Hosting_Settings::get_settings( 'season_episode_number_enable', '' );
+				if ( $pagination ) {
 
-				if ( 'hide' == $a['se_num'] ) {
-					remove_action( 'the_title', 'CFMH_Hosting_Front::title_filter' );
-				}
-
-				$output .= '<div id="cfm-shortcode-wrap-' . $i . '" class="cfm-shortcode-wrap">';
-
-					$layout_class = $a['layout'] == 'grid' ? 'cfm-episodes-grid' : 'cfm-episodes-list';
-					$column_class = $a['layout'] == 'grid' ? ' cfm-episodes-cols-' . $a['columns'] : '';
-
-					// output style if at least one color is set.
-					if ( '' != $a['title_color'] || $a['title_hover_color'] || $a['link_text_color'] || $a['link_text_hover_color'] ) {
-						$output .= '<style>';
-							$output .= ( '' != $a['title_color'] ) ? '#cfm-episodes-' . $i . ' .cfm-episode-title a{color:' . sanitize_hex_color( $a['title_color'] ) . ';}' : '';
-							$output .= ( '' != $a['title_hover_color'] ) ? '#cfm-episodes-' . $i . ' .cfm-episode-title a:hover{color:' . sanitize_hex_color( $a['title_hover_color'] ) . ';}' : '';
-							$output .= ( '' != $a['link_text_color'] ) ? '#cfm-episodes-' . $i . ' .cfm-episode-link a {color:' . sanitize_hex_color( $a['link_text_color'] ) . ';}' : '';
-							$output .= ( '' != $a['link_text_hover_color'] ) ? '#cfm-episodes-' . $i . ' .cfm-episode-link a:hover{color:' . sanitize_hex_color( $a['link_text_hover_color'] ) . ';}' : '';
-						$output .= '</style>';
-					}
-
-					$output .= '<div id="cfm-episodes-' . $i . '" class="' . esc_attr( $layout_class ) . esc_attr( $column_class ) . '">';
-
-						while ( $episodes->have_posts() ) :
-
-							$episodes->the_post();
-							$post_id = get_the_ID();
-
-							// Skip this episode if it is marked as private (exclude from feed).
-							$episode_private = get_post_meta( $post_id, 'cfm_episode_private', true );
-							if ( $episode_private == '1' ) {
-								continue;
-							}
-
-							$episode_title = get_the_title();
-							$featured_image_class = has_post_thumbnail( $post_id ) && ( $a['image'] == 'left' || $a['image'] == 'right' ) && $a['layout'] == 'list' ? ' cfm-has-image-beside' : '';
-							$player = '<div class="cfm-episode-player">' . cfm_captivate_player( $post_id ) . '</div>';
-
-							$cfm_show_id = get_post_meta( $post_id, 'cfm_show_id', true );
-							$show_se_number_enable = cfm_get_show_info( $cfm_show_id, 'season_episode_number_enable' );
-
-							// season and episode number.
-							if ( 'show' == $a['se_num'] && '1' != $season_episode_number_enable && '1' != $show_se_number_enable ) {
-								$episode_title = cfm_get_se_num_format( $post_id ) . get_the_title();
-							}
-
-							// title tag.
-							$allowed_tags = array( 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'div', 'p');
-							$title_tag = in_array( $a['title_tag'],  $allowed_tags ) ? $a['title_tag'] : 'h2';
-
-							$output .= '<div class="cfm-episode-wrap' . $featured_image_class . '">';
-
-								// featured image left container start.
-								if ( has_post_thumbnail( $post_id ) && $a['image'] == 'left' && $a['layout'] == 'list' )
-									$output .= '<div class="cfm-episode-image-left"><div class="cfm-episode-image"><a href="' . get_permalink() . '">' . get_the_post_thumbnail( $post_id, $a['image_size'] ) . '</a></div>';
-
-								// featured image left container end, content right start.
-								if ( has_post_thumbnail( $post_id ) && $a['image'] == 'left' && $a['layout'] == 'list' )
-									$output .= '</div><div class="cfm-episode-content-right">';
-
-								// content left start.
-								if ( has_post_thumbnail( $post_id ) && $a['image'] == 'right' && $a['layout'] == 'list' )
-									$output .= '<div class="cfm-episode-content-left">';
-
-								// featured image above title.
-								if ( has_post_thumbnail( $post_id ) && $a['image'] == 'above_title' )
-									$output .= '<div class="cfm-episode-image"><a href="' . get_permalink() . '">' . get_the_post_thumbnail( $post_id, $a['image_size'] ) . '</a></div>';
-
-								// title.
-								if ( $a['title'] == 'show' )
-									$output .= '<div class="cfm-episode-title"><' . $title_tag . '><a href="' . get_permalink() . '">' . $episode_title . '</a></' . $title_tag . '></div>';
-
-								// featured image below title.
-								if ( has_post_thumbnail( $post_id ) && $a['image'] == 'below_title' )
-									$output .= '<div class="cfm-episode-image"><a href="' . get_permalink() . '">' . get_the_post_thumbnail( $post_id, $a['image_size'] ) . '</a></div>';
-
-								// player above content.
-								if ( $a['player'] == 'above_content' )
-									$output .= $player;
-
-								// content excerpt.
-								if ( $a['content'] == 'excerpt' )
-									$output .= '<div class="cfm-episode-content">' . wp_trim_words( get_the_excerpt(), $a['content_length'], '...' ) . '</div>';
-
-								// content full text.
-								if ( $a['content'] == 'fulltext' )
-									$output .= '<div class="cfm-episode-content">' . get_the_content() . '</div>';
-
-								// player below content.
-								if ( $a['player'] == 'below_content' )
-									$output .= $player;
-
-								// permalink.
-								if ( $a['link'] == 'show' )
-									$output .= '<div class="cfm-episode-link"><a href="' . get_permalink() . '">' . esc_html( $a['link_text'] ) . '</a></div>';
-
-								// content right end.
-								if ( has_post_thumbnail( $post_id ) && $a['image'] == 'left' && $a['layout'] == 'list' )
-									$output .= '</div>';
-
-								// content left end, featured image right container start.
-								if ( has_post_thumbnail( $post_id ) && $a['image'] == 'right' && $a['layout'] == 'list' )
-									$output .= '</div><div class="cfm-episode-image-right"><div class="cfm-episode-image"><a href="' . get_permalink() . '">' . get_the_post_thumbnail( $post_id, $a['image_size'] ) . '</a></div></div>';
-
-							$output .= '</div>';
-
-						endwhile;
-
+					$output .= '<div id="cfm-pagination-' . esc_attr( $i ) . '" class="cfm-episodes-pagination">';
+					$output .= $pagination;
 					$output .= '</div>';
+				}
+			}
 
-					// pagination.
-					if ( $episodes->found_posts > (int) $a['items'] ) {
+			// Load More button.
+			if ( 'load_more' === $a['pagination'] ) {
 
-						// numbers - add "show" checking for those who uses the old shortcode.
-						if ( $a['pagination'] == 'show' || $a['pagination'] == 'numbers' ) {
+				$load_more_text = ! empty( $a['load_more_text'] )
+					? $a['load_more_text']
+					: 'Load More';
 
-							$GLOBALS['wp_query']->max_num_pages = $episodes->max_num_pages;
-							$pagination = get_the_posts_pagination( array(
-							   'mid_size' => 1,
-							   'prev_text' => __( 'Previous' ),
-							   'next_text' => __( 'Next' ),
-							   'screen_reader_text' => __( 'Episodes navigation' )
-							) );
+				$load_more_class = ! empty( $a['load_more_class'] )
+					? ' class="' . esc_attr( $a['load_more_class'] ) . '"'
+					: '';
 
-							$output .= '<div id="cfm-pagination-' . $i . '" class="cfm-episodes-pagination">' . $pagination . '</div>';
-						}
+				$output .= '<div id="cfm-loadmore-' . esc_attr( $i ) . '" class="cfm-episodes-loadmore">';
 
-						// load more.
-						if ( $a['pagination'] == 'load_more' ) {
-							$load_more_text = ( '' != $a['load_more_text'] ) ? $a['load_more_text'] : 'Load More';
-							$load_more_class = ( '' != $a['load_more_class'] ) ? ' class="' . esc_attr( $a['load_more_class'] ) . '"' : '';
-							$output .= '<div id="cfm-loadmore-' . $i . '" class="cfm-episodes-loadmore">';
-								$output .= '<button
-												data-shortcode-id="' . esc_attr( $i ) . '"
-												data-shortcode-atts="' . esc_attr( wp_json_encode( $atts ) ) . '"
-												data-max-page="' . esc_attr( intval( $episodes->max_num_pages ) ) . '"
-												data-current-page="' . esc_attr( intval( $paged ) ) . '"
-											' . $load_more_class . '>' . esc_html( $load_more_text ) . '</button>';
-							$output .= '</div>';
+				$output .= '<button
+					type="button"
+					data-shortcode-id="' . esc_attr( $i ) . '"
+					data-shortcode-atts="' . esc_attr( wp_json_encode( $atts ) ) . '"
+					data-max-page="' . esc_attr( $episodes->max_num_pages ) . '"
+					data-current-page="' . esc_attr( $paged ) . '"
+					' . $load_more_class . '
+				>';
 
-							wp_enqueue_script( 'cfmsync-shortcode-loadmore' );
-						}
+				$output .= esc_html( $load_more_text );
 
-					}
+				$output .= '</button>';
 
 				$output .= '</div>';
 
-				wp_reset_postdata();
+				wp_enqueue_script( 'cfmsync-shortcode-loadmore' );
+			}
+		}
 
-			else :
+		$output .= '</div>';
 
-				$output .= '<div><p>Nothing found. Please check your show/episode id.</p></div>';
-
-			endif;
-
-		else :
-			$output .= '<div><p>Show doesn\'t exists. Please check your show/episode id.</p></div>';
-		endif;
+		wp_reset_postdata();
 
 		return $output;
-
-    }
+	}
 
 	/**
 	 * Shortcode - Load more
@@ -305,320 +657,333 @@ class CFM_Hosting_Shortcode {
 	 */
 	public static function shortcode_loadmore() {
 
+		// Validate nonce.
+		$nonce = isset( $_POST['_nonce'] ) && is_string( $_POST['_nonce'] )
+			? sanitize_text_field( wp_unslash( $_POST['_nonce'] ) )
+			: '';
+
+		if ( ! wp_verify_nonce( $nonce, '_cfm_front_nonce' ) ) {
+
+			echo '<p><strong>ERROR:</strong> Something went wrong! Please refresh the page and try again.</p>';
+			wp_die();
+		}
+
+		// Validate shortcode attributes.
+		if (
+			! isset( $_POST['shortcode_atts'] ) ||
+			! is_array( $_POST['shortcode_atts'] )
+		) {
+			echo 'nothing_found';
+			wp_die();
+		}
+
+		// Normalize attributes.
+		$posted_atts = wp_unslash( $_POST['shortcode_atts'] );
+
+		$a = self::normalize_episodes_atts( $posted_atts );
+
+		$ids = self::get_episodes_ids( $a );
+
+		if ( empty( $ids['shows'] ) || ( empty( $a['show_id'] ) && empty( $ids['episodes'] ) ) ) {
+
+			echo 'nothing_found';
+			wp_die();
+		}
+
+		// Current page.
+		$paged = isset( $_POST['current_page'] ) && is_scalar( $_POST['current_page'] )
+			? max( 1, absint( wp_unslash( $_POST['current_page'] ) ) )
+			: 1;
+
+		// Hide season and episode numbers when requested.
+		if ( 'hide' === $a['se_num'] ) {
+			remove_action( 'the_title', 'CFMH_Hosting_Front::title_filter' );
+		}
+
+		// Get episodes using the shared query.
+		$episodes = self::get_episodes_query( $a, $paged );
+
+		if ( ! $episodes->have_posts() ) {
+
+			wp_reset_postdata();
+
+			echo 'no_more';
+			wp_die();
+		}
+
 		$output = '';
 
-		if ( ! isset( $_POST['_nonce'] ) || ! wp_verify_nonce( $_POST['_nonce'], '_cfm_front_nonce' ) ) {
-			$output = '<p><strong>ERROR:</strong> Something went wrong! Please refresh the page and try again.</p>';
+		// Render episodes using the shared renderer.
+		while ( $episodes->have_posts() ) {
+
+			$episodes->the_post();
+
+			$output .= self::render_episode_item(
+				get_the_ID(),
+				$a
+			);
 		}
-		else {
-			if ( ! isset( $_POST['shortcode_atts'] ) ) {
-				$output = 'nothing_found';
-			}
 
-			$a = $_POST['shortcode_atts'];
-
-			// Sanitize input since these can be altered.
-			$a['show_id'] = sanitize_text_field( $a['show_id'] );
-			$a['episode_id'] = sanitize_text_field( $a['episode_id'] );
-			$a['layout'] = sanitize_text_field( $a['layout'] );
-			$a['title'] = sanitize_text_field( $a['title'] );
-			$a['image'] = sanitize_text_field( $a['image'] );
-			$a['image_size'] = sanitize_text_field( $a['image_size'] );
-			$a['content'] = sanitize_text_field( $a['content'] );
-			$a['content_length'] = absint( $a['content_length'] );
-			$a['order'] = sanitize_text_field( $a['order'] );
-			$a['link'] = sanitize_text_field( $a['link'] );
-			$a['link_text'] = sanitize_text_field( $a['link_text'] );
-
-			$show_ids = ( '' != $a['show_id'] ) ? explode( ',', $a['show_id'] ) : array();
-			$episode_ids = ( '' != $a['episode_id'] ) ? explode( ',', $a['episode_id'] ) : array();
-
-			if ( ! empty( $show_ids ) || ! empty( $episode_ids ) ) {
-
-				$paged = absint( $_POST['current_page'] ?? 1 );
-				$podcasts = ( ! empty( $episode_ids ) ) ? cfm_get_show_ids() : $show_ids;
-				$orderby = ( 'episodes' == $a['order'] ) ? 'post__in' : 'date';
-
-				$get_episodes = array(
-					'post_type'      => 'captivate_podcast',
-					'posts_per_page' => (int) $a['items'],
-					'orderby'		 => $orderby,
-					'order'          => $a['order'],
-					'post_status'    => array('publish'),
-					'meta_query'     => array(
-						'relation' => 'AND',
-						array(
-							'key'     => 'cfm_show_id',
-							'value'   => $podcasts,
-							'compare' => 'IN',
-						),
-						array(
-							'relation' => 'OR',
-							array(
-								'key'     => 'cfm_episode_website_active',
-								'value'   => '1',
-								'compare' => '='
-							),
-							array(
-								'key'     => 'cfm_episode_website_active',
-								'compare' => 'NOT EXISTS',
-							),
-						),
-						array(
-							'key'     => 'cfm_episode_status',
-							'value'   => array('Exclusive', 'Early Access', 'Expired'),
-							'compare' => 'NOT IN',
-						)
-					),
-					'paged' => $paged,
-				);
-
-				if ( ! empty( $episode_ids ) ) {
-					$get_episodes['post__in'] = $episode_ids;
-				}
-
-				$episodes = new WP_Query( $get_episodes );
-
-				if ( $episodes->have_posts() ) {
-
-					$season_episode_number_enable = CFMH_Hosting_Settings::get_settings( 'season_episode_number_enable', '' );
-
-					while ( $episodes->have_posts() ) :
-
-						$episodes->the_post();
-						$post_id = get_the_ID();
-
-						// Skip this episode if it is marked as private (exclude from feed).
-						$episode_private = get_post_meta( $post_id, 'cfm_episode_private', true );
-						if ( $episode_private == '1' ) {
-							continue;
-						}
-
-						$episode_title = get_the_title();
-						$featured_image_class = has_post_thumbnail( $post_id ) && ( $a['image'] == 'left' || $a['image'] == 'right' ) && $a['layout'] == 'list' ? ' cfm-has-image-beside' : '';
-						$player = '<div class="cfm-episode-player">' . cfm_captivate_player( $post_id ) . '</div>';
-
-						$cfm_show_id = get_post_meta( $post_id, 'cfm_show_id', true );
-						$show_se_number_enable = cfm_get_show_info( $cfm_show_id, 'season_episode_number_enable' );
-
-						// season and episode number.
-						if ( 'show' == $a['se_num'] && '1' != $season_episode_number_enable && '1' != $show_se_number_enable ) {
-							$episode_title = cfm_get_se_num_format( $post_id ) . get_the_title();
-						}
-
-						// title tag.
-						$allowed_tags = array( 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'div', 'p');
-						$title_tag = in_array( $a['title_tag'],  $allowed_tags ) ? $a['title_tag'] : 'h2';
-
-						$output .= '<div class="cfm-episode-wrap' . $featured_image_class . '">';
-
-							// featured image left container start.
-							if ( has_post_thumbnail( $post_id ) && $a['image'] == 'left' && $a['layout'] == 'list' )
-								$output .= '<div class="cfm-episode-image-left"><div class="cfm-episode-image"><a href="' . get_permalink() . '">' . get_the_post_thumbnail( $post_id, $a['image_size'] ) . '</a></div>';
-
-							// featured image left container end, content right start.
-							if ( has_post_thumbnail( $post_id ) && $a['image'] == 'left' && $a['layout'] == 'list' )
-								$output .= '</div><div class="cfm-episode-content-right">';
-
-							// content left start.
-							if ( has_post_thumbnail( $post_id ) && $a['image'] == 'right' && $a['layout'] == 'list' )
-								$output .= '<div class="cfm-episode-content-left">';
-
-							// featured image above title.
-							if ( has_post_thumbnail( $post_id ) && $a['image'] == 'above_title' )
-								$output .= '<div class="cfm-episode-image"><a href="' . get_permalink() . '">' . get_the_post_thumbnail( $post_id, $a['image_size'] ) . '</a></div>';
-
-							// title.
-							if ( $a['title'] == 'show' )
-								$output .= '<div class="cfm-episode-title"><' . $title_tag . '><a href="' . get_permalink() . '">' . $episode_title . '</a></' . $title_tag . '></div>';
-
-							// featured image below title.
-							if ( has_post_thumbnail( $post_id ) && $a['image'] == 'below_title' )
-								$output .= '<div class="cfm-episode-image"><a href="' . get_permalink() . '">' . get_the_post_thumbnail( $post_id, $a['image_size'] ) . '</a></div>';
-
-							// player above content.
-							if ( $a['player'] == 'above_content' )
-								$output .= $player;
-
-							// content excerpt.
-							if ( $a['content'] == 'excerpt' )
-								$output .= '<div class="cfm-episode-content">' . wp_trim_words( get_the_excerpt(), $a['content_length'], '...' ) . '</div>';
-
-							// content full text.
-							if ( $a['content'] == 'fulltext' )
-								$output .= '<div class="cfm-episode-content">' . get_the_content() . '</div>';
-
-							// player below content.
-							if ( $a['player'] == 'below_content' )
-								$output .= $player;
-
-							// permalink.
-							if ( $a['link'] == 'show' )
-								$output .= '<div class="cfm-episode-link"><a href="' . get_permalink() . '">' . esc_html( $a['link_text'] ) . '</a></div>';
-
-							// content right end.
-							if ( has_post_thumbnail( $post_id ) && $a['image'] == 'left' && $a['layout'] == 'list' )
-								$output .= '</div>';
-
-							// content left end, featured image right container start.
-							if ( has_post_thumbnail( $post_id ) && $a['image'] == 'right' && $a['layout'] == 'list' )
-								$output .= '</div><div class="cfm-episode-image-right"><div class="cfm-episode-image"><a href="' . get_permalink() . '">' . get_the_post_thumbnail( $post_id, $a['image_size'] ) . '</a></div></div>';
-
-						$output .= '</div>';
-
-					endwhile;
-
-					wp_reset_postdata();
-
-				}
-				else {
-					$output = 'no_more';
-				}
-
-			}
-			else {
-				$output = 'nothing_found';
-			}
-
-		}
+		wp_reset_postdata();
 
 		echo $output;
 
 		wp_die();
-
 	}
 
+
 	/**
-	 * Load episodes - shortcode builder
+	 * Load episodes for shortcode builder specific episodes selection.
 	 *
 	 * @since 3.0
-	 * @return string
+	 * @return void
 	 */
 	public static function shortcode_load_episodes() {
 
+		// Validate nonce.
+		$nonce = isset( $_POST['_nonce'] ) && is_string( $_POST['_nonce'] )
+			? sanitize_text_field( wp_unslash( $_POST['_nonce'] ) )
+			: '';
+
+		if ( ! wp_verify_nonce( $nonce, '_cfm_nonce' ) ) {
+			echo '<span>Something went wrong! Please refresh the page.</span>';
+			wp_die();
+		}
+
+		// Get shows available to the current user.
+		$shows = self::shortcode_get_shows_by_user();
+
+		if ( empty( $shows ) ) {
+			echo '<span>No episodes found.</span>';
+			wp_die();
+		}
+
+		// Optional selected show IDs.
+		$selected_ids = array();
+
+		if ( isset( $_POST['show_ids'] ) && is_array( $_POST['show_ids'] ) ) {
+
+			foreach ( wp_unslash( $_POST['show_ids'] ) as $show_id ) {
+
+				if ( ! is_string( $show_id ) ) {
+					continue;
+				}
+
+				$show_id = sanitize_text_field( $show_id );
+
+				if ( '' !== $show_id ) {
+					$selected_ids[] = $show_id;
+				}
+			}
+
+			$selected_ids = array_unique( $selected_ids );
+
+			// Only include shows the current user can access.
+			$shows = array_values(
+				array_filter(
+					$shows,
+					function ( $show ) use ( $selected_ids ) {
+						return in_array( $show['id'], $selected_ids, true );
+					}
+				)
+			);
+		}
+
+		if ( empty( $shows ) ) {
+			echo '<span>No episodes found.</span>';
+			wp_die();
+		}
+
+		// Get all show UUIDs.
+		$show_ids = wp_list_pluck( $shows, 'id' );
+
+		// Retrieve episodes using one query.
+		$episodes_by_show = self::shortcode_get_episodes_by_show( $show_ids );
+
+		$shows_count = count( $shows );
 		$output = '';
 
-		if ( isset( $_POST['_nonce'] ) && wp_verify_nonce( $_POST['_nonce'], '_cfm_nonce' ) ) {
+		foreach ( $shows as $show ) {
 
-			$show_ids = $_POST['show_ids'];
+			$show_id = $show['id'];
 
-			if ( ! empty( $show_ids ) ) {
+			// Group header when multiple shows are displayed.
+			if ( $shows_count > 1 ) {
 
-				$shows_count = count( $show_ids );
+				$loaded_class = empty( $selected_ids ) ? ' loded' : '';
 
-				foreach ( $show_ids as $show_id ) {
-					$output .= ( $shows_count > 1 ) ? '<div class="dropdown-row-group"><div class="dropdown-header">' . esc_html( cfm_get_show_info( $show_id, 'title' ) ) . '</div>' : '';
-
-					$args = array(
-						'post_type'      => 'captivate_podcast',
-						'posts_per_page' => -1,
-						'order'          => 'DESC',
-						'meta_query'     => array(
-							array(
-								'key'     => 'cfm_show_id',
-								'value'   => $show_id,
-								'compare' => '=',
-							),
-						),
-					);
-					$episodes = new WP_Query( $args );
-
-					if ( $episodes->have_posts() ) {
-						while ( $episodes->have_posts() ) {
-							$episodes->the_post();
-							$post_status = get_post_status();
-
-							if ( 'future' == $post_status ) {
-								$episode_status = "scheduled";
-							}
-							elseif ( 'publish' == $post_status ) {
-								$episode_status = "published";
-							}
-							else {
-								$episode_status = $post_status;
-							}
-
-							$output .= '<a class="dropdown-item" data-show-id="' . esc_attr( $show_id ) . '" data-id="' . esc_attr( get_the_ID() ) . '">' . esc_html( get_the_title() ) . '<small class="status ' . esc_attr( $episode_status ) . '">' . esc_html( $episode_status ) . '</small></a>';
-						}
-						wp_reset_postdata();
-					}
-					else {
-						$output .= '<span>No episodes found from this podcast.</span>';
-					}
-
-					$output .= ( $shows_count > 1 ) ? '</div>' : '';
-				}
-
+				$output .= '<div class="dropdown-row-group' . esc_attr( $loaded_class ) . '">';
+				$output .= '<div class="dropdown-header">';
+				$output .= esc_html( $show['title'] );
+				$output .= '</div>';
 			}
-			else {
 
-				$shows = cfm_get_shows();
-				$user_shows = get_user_meta( get_current_user_id(), 'cfm_user_shows', true );
+			// Render episodes.
+			$output .= self::shortcode_render_episode_selection(
+				$episodes_by_show[ $show_id ] ?? array(),
+				$show_id
+			);
 
-				if ( ! empty( $shows ) ) {
-
-					$shows_count = count( $shows );
-
-					foreach ( $shows as $show ) {
-						if ( current_user_can( 'manage_options' ) || ( ! current_user_can( 'manage_options' ) && ! empty( $user_shows ) && in_array( $show['id'], $user_shows ) ) ) {
-
-							$output .= ( $shows_count > 1 ) ? '<div class="dropdown-row-group loded"><div class="dropdown-header">' . esc_html( $show['title'] ) . '</div>' : '';
-
-								$args     = array(
-									'post_type'      => 'captivate_podcast',
-									'posts_per_page' => -1,
-									'order'          => 'DESC',
-									'meta_query'     => array(
-										array(
-											'key'     => 'cfm_show_id',
-											'value'   => $show['id'],
-											'compare' => '=',
-										),
-									),
-								);
-								$episodes = new WP_Query( $args );
-
-								if ( $episodes->have_posts() ) {
-									while ( $episodes->have_posts() ) {
-										$episodes->the_post();
-										$post_status = get_post_status();
-
-										if ( 'future' == $post_status ) {
-											$episode_status = "scheduled";
-										}
-										elseif ( 'publish' == $post_status ) {
-											$episode_status = "published";
-										}
-										else {
-											$episode_status = $post_status;
-										}
-
-										$output .= '<a class="dropdown-item" data-show-id="' . esc_attr( $show['id'] ) . '" data-id="' . esc_attr( get_the_ID() ) . '">' . esc_html( get_the_title() ) . '<small class="status ' . esc_attr( $episode_status ) . '">' . esc_html( $episode_status ) . '</small></a>';
-									}
-									wp_reset_postdata();
-								}
-								else {
-									$output .= '<span>No episodes found from this podcast.</span>';
-								}
-
-							$output .= ( $shows_count > 1 ) ? '</div>' : '';
-						}
-					}
-				}
-				else {
-					$output .= '<span>No episodes found.</span>';
-				}
-
+			if ( $shows_count > 1 ) {
+				$output .= '</div>';
 			}
-		}
-		else {
-			$output = '<span>Something went wrong! Please refresh the page.</span>';
 		}
 
 		echo $output;
 
 		wp_die();
 	}
+
+	/**
+	 * Get shows available to the current user for shortcode builder specific shows selection
+	 *
+	 * @since 3.0
+	 * @return array
+	 */
+	private static function shortcode_get_shows_by_user() {
+
+		$shows = cfm_get_shows();
+
+		if ( empty( $shows ) || ! is_array( $shows ) ) {
+			return array();
+		}
+
+		// Administrators can access all shows.
+		if ( current_user_can( 'manage_options' ) ) {
+			return $shows;
+		}
+
+		// Get shows assigned to the current user.
+		$user_shows = get_user_meta(
+			get_current_user_id(),
+			'cfm_user_shows',
+			true
+		);
+
+		if ( empty( $user_shows ) || ! is_array( $user_shows ) ) {
+			return array();
+		}
+
+		$user_shows = array_map(
+			'sanitize_text_field',
+			$user_shows
+		);
+
+		// Filter shows based on user permissions.
+		return array_values(
+			array_filter(
+				$shows,
+				function ( $show ) use ( $user_shows ) {
+					return isset( $show['id'], $show['title'] ) &&
+						in_array( $show['id'], $user_shows, true );
+				}
+			)
+		);
+	}
+
+	/**
+	 * Get episodes grouped by show for shortcode builder specific episodes selection
+	 *
+	 * Retrieves all episodes using one WP_Query.
+	 *
+	 * @since 3.0
+	 * @param array $show_ids Captivate show UUIDs.
+	 * @return array
+	 */
+	private static function shortcode_get_episodes_by_show( $show_ids ) {
+
+		$episodes_by_show = array_fill_keys( $show_ids, array() );
+
+		if ( empty( $show_ids ) ) {
+			return $episodes_by_show;
+		}
+
+		$episodes = new WP_Query(
+			array(
+				'post_type'              => 'captivate_podcast',
+				'post_status'            => array(
+					'publish',
+					'future',
+					'draft',
+					'pending',
+					'private',
+				),
+				'posts_per_page'         => -1,
+				'orderby'                => 'date',
+				'order'                  => 'DESC',
+				'no_found_rows'          => true,
+				'ignore_sticky_posts'    => true,
+				'update_post_meta_cache' => true,
+				'update_post_term_cache' => false,
+				'meta_query'             => array(
+					array(
+						'key'     => 'cfm_show_id',
+						'value'   => $show_ids,
+						'compare' => 'IN',
+					),
+				),
+			)
+		);
+
+		foreach ( $episodes->posts as $episode ) {
+
+			$show_id = get_post_meta(
+				$episode->ID,
+				'cfm_show_id',
+				true
+			);
+
+			if ( isset( $episodes_by_show[ $show_id ] ) ) {
+				$episodes_by_show[ $show_id ][] = $episode;
+			}
+		}
+
+		return $episodes_by_show;
+	}
+
+	/**
+	 * Render episode items for shortcode builder specific episodes selection.
+	 *
+	 * @since 3.0
+	 * @param array  $episodes Episodes belonging to a show.
+	 * @param string $show_id Captivate show UUID.
+	 * @return string
+	 */
+	private static function shortcode_render_episode_selection( $episodes, $show_id ) {
+
+		if ( empty( $episodes ) ) {
+			return '<span>No episodes found from this podcast.</span>';
+		}
+
+		$output = '';
+
+		foreach ( $episodes as $episode ) {
+
+			$post_id = $episode->ID;
+
+			$post_status = $episode->post_status;
+
+			// Format episode status.
+			$episode_status = 'future' === $post_status
+				? 'scheduled'
+				: ( 'publish' === $post_status ? 'published' : $post_status );
+
+			$output .= '<a class="dropdown-item"';
+			$output .= ' data-show-id="' . esc_attr( $show_id ) . '"';
+			$output .= ' data-id="' . esc_attr( $post_id ) . '">';
+
+			$output .= esc_html( get_the_title( $post_id ) );
+
+			$output .= '<small class="status ' . esc_attr( sanitize_html_class( $episode_status ) ) . '">';
+			$output .= esc_html( $episode_status );
+			$output .= '</small>';
+
+			$output .= '</a>';
+		}
+
+		return $output;
+	}
+
 
     /**
 	 * Save shortcode
