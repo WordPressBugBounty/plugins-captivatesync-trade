@@ -3,7 +3,7 @@
  Plugin Name:  Captivate Sync&trade;
  Plugin URI:   https://captivate.fm/sync
  Description:  Captivate Sync&trade; is the WordPress podcasting plugin from Captivate.fm. Publish directly from your WordPress site or your Captivate podcast hosting account and stay in-sync wherever you are!
- Version:      3.3.4
+ Version:      3.3.5
  Author:       Captivate Audio Ltd
  Author URI:   https://www.captivate.fm
  **/
@@ -21,7 +21,7 @@ if ( ! defined( 'CFMH_URL' ) ) {
 }
 
 if ( ! defined( 'CFMH_VERSION' ) ) {
-	define( 'CFMH_VERSION', '3.3.4' );
+	define( 'CFMH_VERSION', '3.3.5' );
 }
 
 if ( ! defined( 'CFMH_API_URL' ) ) {
@@ -91,56 +91,131 @@ if ( ! class_exists( 'CFM_Hosting' ) ) :
 			$this->_load_hooks();
 			$this->_authentication();
 
-			add_action( 'rest_api_init', function() {
-				register_rest_route( 'captivate-sync/v1', '/sync', array(
-					'methods'  				=> 'POST',
-					'callback' 				=> '_captivate_sync',
-					'permission_callback' 	=> function() { return ''; }
-				) );
+			add_action( 'rest_api_init', function () {
+				register_rest_route(
+					'captivate-sync/v1',
+					'/sync',
+					array(
+						'methods'             => WP_REST_Server::CREATABLE,
+						'callback'            => '_captivate_sync',
+						'permission_callback' => '_captivate_sync_permission_check',
+					)
+				);
 			} );
 
-			function _captivate_sync( $request ) {
+			function _captivate_sync_permission_check( WP_REST_Request $request ) {
+				$params   = $request->get_params();
+				$sync_key = isset( $params['sync_key'] ) ? $params['sync_key'] : null;
 
-				$data     = $request->get_params();
-				$sync_key = $data['sync_key'];
-				$show_id  = $data['show_id'];
-				$episode_id = $data['episode_id'];
-				$event_operation = $data['event_operation'];
+				// Reject missing, non-string, or boolean/array/numeric-juggled keys early.
+				if ( ! is_string( $sync_key ) || '' === $sync_key ) {
+					return new WP_Error(
+						'rest_forbidden',
+						__( 'Missing or invalid sync key.', 'captivate-sync' ),
+						array( 'status' => 401 )
+					);
+				}
 
-				if ( $sync_key && $show_id ) {
+				return true;
+			}
 
-					$current_shows = cfm_get_show_ids();
+			function _captivate_sync( WP_REST_Request $request ) {
+				$data            = $request->get_params();
+				$sync_key        = isset( $data['sync_key'] ) ? $data['sync_key'] : null;
+				$show_id         = isset( $data['show_id'] ) ? sanitize_text_field( (string) $data['show_id'] ) : '';
+				$episode_id      = isset( $data['episode_id'] ) ? sanitize_text_field( (string) $data['episode_id'] ) : '';
+				$event_operation = isset( $data['event_operation'] ) && is_string( $data['event_operation'] )
+					? strtoupper( trim( $data['event_operation'] ) )
+					: '';
 
-					if ( in_array( $show_id, $current_shows ) ) {
+				if ( ! is_string( $sync_key ) || '' === $sync_key || '' === $show_id ) {
+					return new WP_Error(
+						'captivate_sync_bad_request',
+						__( 'Sync key and show ID are required.', 'captivate-sync' ),
+						array( 'status' => 400 )
+					);
+				}
 
-						if ( cfm_get_show_info( $show_id, 'sync_key' ) == $sync_key ) {
+				$current_shows = cfm_get_show_ids();
+				if ( ! is_array( $current_shows ) || ! in_array( $show_id, $current_shows, true ) ) {
+					return new WP_Error(
+						'captivate_sync_invalid_show',
+						__( 'Unknown show ID.', 'captivate-sync' ),
+						array( 'status' => 404 )
+					);
+				}
 
-							if ( $episode_id ) {
-							    // sync episodes.
-							    switch ( $event_operation ) {
-    								case 'CREATE':
-										cfm_sync_wp_episode($show_id, $episode_id, 'create');
-    									break;
-    								case 'UPDATE':
-    									cfm_sync_wp_episode($show_id, $episode_id, 'update');
-    									break;
-    								case 'DELETE':
-    								    cfm_sync_wp_episode($show_id, $episode_id, 'delete');
-    								    break;
-    								default:
-    									break;
-    							}
+				$stored_key = cfm_get_show_info( $show_id, 'sync_key' );
+				if ( ! is_string( $stored_key ) || '' === $stored_key || ! hash_equals( $stored_key, $sync_key ) ) {
+					return new WP_Error(
+						'captivate_sync_forbidden',
+						__( 'Invalid sync key.', 'captivate-sync' ),
+						array( 'status' => 403 )
+					);
+				}
+
+				if ( $episode_id ) {
+					switch ( $event_operation ) {
+						case 'CREATE':
+							cfm_sync_wp_episode( $show_id, $episode_id, 'create' );
+							break;
+						case 'UPDATE':
+							cfm_sync_wp_episode( $show_id, $episode_id, 'update' );
+							break;
+						case 'DELETE':
+							// Verify deletion with Captivate before trashing or deleting the local episode.
+							if ( function_exists( 'cfm_verify_episode_deleted' ) ) {
+								$verified = cfm_verify_episode_deleted( $show_id, $episode_id );
+								if ( true !== $verified ) {
+									return new WP_Error(
+										'captivate_sync_unverified_delete',
+										__( 'Episode deletion could not be verified with Captivate.', 'captivate-sync' ),
+										array( 'status' => 409 )
+									);
+								}
 							}
-							else {
-							    if ( 'UPDATE' == $event_operation ) {
-							        // sync show information.
-							        $sync_shows = cfm_sync_shows( $show_id );
-							    }
-							}
-						}
+							cfm_sync_wp_episode( $show_id, $episode_id, 'delete' );
+							break;
+						default:
+							return new WP_Error(
+								'captivate_sync_invalid_operation',
+								__( 'Unsupported event operation.', 'captivate-sync' ),
+								array( 'status' => 400 )
+							);
+					}
+
+					return new WP_REST_Response(
+						array(
+							'status'          => 'ok',
+							'show_id'         => $show_id,
+							'episode_id'      => $episode_id,
+							'event_operation' => $event_operation,
+						),
+						200
+					);
+				} else {
+					if ( 'UPDATE' === $event_operation ) {
+						// sync show information.
+						cfm_sync_shows( $show_id );
+
+						return new WP_REST_Response(
+							array(
+								'status'          => 'ok',
+								'show_id'         => $show_id,
+								'event_operation' => 'UPDATE',
+							),
+							200
+						);
 					}
 				}
+
+				return new WP_Error(
+					'captivate_sync_invalid_operation',
+					__( 'Invalid sync parameters.', 'captivate-sync' ),
+					array( 'status' => 400 )
+				);
 			}
+
 		}
 
 		/**

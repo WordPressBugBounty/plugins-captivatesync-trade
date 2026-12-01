@@ -249,22 +249,6 @@ class CFM_Hosting_Shortcode {
 					'value'   => array( 'Exclusive', 'Early Access', 'Expired' ),
 					'compare' => 'NOT IN',
 				),
-
-				// Exclude private episodes.
-				array(
-					'relation' => 'OR',
-
-					array(
-						'key'     => 'cfm_episode_private',
-						'value'   => '1',
-						'compare' => '!=',
-					),
-
-					array(
-						'key'     => 'cfm_episode_private',
-						'compare' => 'NOT EXISTS',
-					),
-				),
 			),
 		);
 
@@ -571,9 +555,16 @@ class CFM_Hosting_Shortcode {
 		while ( $episodes->have_posts() ) {
 
 			$episodes->the_post();
+			$post_id = get_the_ID();
+
+			// Skip this episode if it is marked as private (exclude from feed).
+			$episode_private = get_post_meta( $post_id, 'cfm_episode_private', true );
+			if ( $episode_private == '1' ) {
+				continue;
+			}
 
 			$output .= self::render_episode_item(
-				get_the_ID(),
+				$post_id,
 				$a
 			);
 		}
@@ -717,9 +708,16 @@ class CFM_Hosting_Shortcode {
 		while ( $episodes->have_posts() ) {
 
 			$episodes->the_post();
+			$post_id = get_the_ID();
+
+			// Skip this episode if it is marked as private (exclude from feed).
+			$episode_private = get_post_meta( $post_id, 'cfm_episode_private', true );
+			if ( $episode_private == '1' ) {
+				continue;
+			}
 
 			$output .= self::render_episode_item(
-				get_the_ID(),
+				$post_id,
 				$a
 			);
 		}

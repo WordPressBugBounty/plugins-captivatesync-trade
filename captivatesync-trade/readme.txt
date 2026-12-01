@@ -2,8 +2,8 @@
 Contributors: Kieran McKeefery, Mark Asquith, Captivate Audio Ltd
 Tags: podcast, podcasting, podcaster, itunes, captivate, CaptivateFM, powerpress, blubrry, Buzzsprout, Libsyn
 Requires at least: 5.7.0
-Tested up to: 7.1.4
-Stable tag: 3.3.4
+Tested up to: 7.1.5
+Stable tag: 3.3.5
 
 Captivate Sync™ is a WordPress plugin maintained and developed by Captivate, part of the Rebel Base Media family. With our background in Podcast Websites, WordPress development and podcast hosting, hundreds of independent podcasters trust Captivate Sync™ and Captivate to power their podcast brands everyday.
 
@@ -99,6 +99,11 @@ To install Captivate Sync™ manually, please follow these steps:
 2. List of your episodes that are synced to your website.
 
 == Changelog ==
+
+= 3.3.5 =
+* Released on 30/11/2026
+* Security Improvement: Secure sync webhook permissions, sync key checks, input validation, and show-scoped episode deletion.
+* Bug Fix: Fixed an issue on some sites where the shortcode responsible for checking private_episode status was causing the episodes list to load slowly.
 
 = 3.3.4 =
 * Released on 16/11/2026
