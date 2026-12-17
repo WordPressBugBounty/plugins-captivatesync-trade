@@ -73,78 +73,83 @@ if ( ! class_exists( 'CFMH_Hosting_Authentication' ) ) :
 		 */
 		public static function create_authentication() {
 
-			$output = 'Something went wrong! Please refresh the page and try again.';
-
-			if ( isset( $_POST['_nonce'] ) && wp_verify_nonce( $_POST['_nonce'], '_cfm_nonce' ) ) {
-
-				$auth_id  = sanitize_text_field( $_POST['auth_id'] );
-				$auth_key = sanitize_text_field( $_POST['auth_key'] );
-
-				if ( empty( $auth_id ) || empty( $auth_key ) ) {
-					$output = 'Please fill in the required fields.';
-				}
-				else {
-
-					if ( get_transient( 'cfm_authentication_token' ) ) {
-						$output = 'Authentication token already exists.';
-					}
-					else {
-						$request = wp_remote_post( CFMH_API_URL . '/authenticate/pw', array(
-							'timeout' => 500,
-							'body' => array(
-								'username' => $auth_id,
-								'token'    => $auth_key,
-							),
-						) );
-
-						// Debugging.
-						cfm_generate_log( 'CREATE AUTHENTICATION', $request );
-
-						if ( ! is_wp_error( $request ) && 'Unauthorized' != $request['body'] && is_array( $request ) ) {
-
-							$request = json_decode( $request['body'] );
-							$user_name = $request->user->first_name . ' ' . $request->user->last_name;
-
-							set_transient( 'cfm_authentication_token', $request->user->token, 3600 * 24 * 7 );
-
-							update_option( 'cfm_authentication_id', $auth_id );
-							update_option( 'cfm_authentication_key', $auth_key );
-							update_option( 'cfm_authentication_name', $user_name );
-							update_option( 'cfm_authentication_date_added', current_time( 'mysql' ) );
-
-							// create own db table for subsite.
-							if ( is_multisite() ) {
-							    global $wpdb;
-
-                    			// cfm_shows table.
-                    			$cfm_shows           = $wpdb->prefix . 'cfm_shows';
-                    			$cfm_shows_structure = "
-                    				CREATE TABLE IF NOT EXISTS $cfm_shows(
-                    					id bigint(20) NOT NULL AUTO_INCREMENT,
-                    					show_id varchar(40) NOT NULL,
-                    					cfm_option varchar(100) NOT NULL,
-                    					cfm_value longtext CHARACTER SET utf8 COLLATE utf8_general_ci NULL DEFAULT '',
-                    					PRIMARY KEY (id)
-                    				) DEFAULT CHARACTER SET utf8 COLLATE utf8_general_ci;
-                    			";
-
-                    			require_once ABSPATH . 'wp-admin/includes/upgrade.php';
-
-                    			dbDelta( $cfm_shows_structure );
-							}
-
-							$output = 'success';
-						}
-						else {
-							set_transient( 'cfm_authentication_token', 'FAILED', 3600 );
-
-							$output = 'Authentication failed.';
-						}
-					}
-				}
+			if ( ! current_user_can( 'edit_others_posts' ) ) {
+				echo esc_html__( 'ERROR: Unauthorized request.', 'text-domain' );
+				wp_die();
 			}
 
-			echo $output;
+			$nonce = isset( $_POST['_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_nonce'] ) ) : '';
+
+			if ( ! $nonce || ! wp_verify_nonce( $nonce, '_cfm_nonce' ) ) {
+				echo esc_html__( 'Something went wrong! Please refresh the page and try again.', 'text-domain' );
+				wp_die();
+			}
+
+			$auth_id  = isset( $_POST['auth_id'] ) ? sanitize_text_field( wp_unslash( $_POST['auth_id'] ) ) : '';
+			$auth_key = isset( $_POST['auth_key'] ) ? sanitize_text_field( wp_unslash( $_POST['auth_key'] ) ) : '';
+
+			if ( empty( $auth_id ) || empty( $auth_key ) ) {
+				echo esc_html__( 'Please fill in the required fields.', 'text-domain' );
+				wp_die();
+			}
+
+			if ( get_transient( 'cfm_authentication_token' ) ) {
+				echo esc_html__( 'Authentication token already exists.', 'text-domain' );
+				wp_die();
+			}
+
+			$request = wp_remote_post(
+				CFMH_API_URL . '/authenticate/pw',
+				array(
+					'timeout' => 500,
+					'body'    => array(
+						'username' => $auth_id,
+						'token'    => $auth_key,
+					),
+				)
+			);
+
+			// Debugging.
+			cfm_generate_log( 'CREATE AUTHENTICATION', $request );
+
+			if ( is_wp_error( $request ) || ! is_array( $request ) || 'Unauthorized' === wp_remote_retrieve_body( $request ) ) {
+				set_transient( 'cfm_authentication_token', 'FAILED', 3600 );
+				echo esc_html__( 'Authentication failed.', 'text-domain' );
+				wp_die();
+			}
+
+			$data      = json_decode( wp_remote_retrieve_body( $request ) );
+			$user_name = $data->user->first_name . ' ' . $data->user->last_name;
+
+			set_transient( 'cfm_authentication_token', $data->user->token, 3600 * 24 * 7 );
+
+			update_option( 'cfm_authentication_id', $auth_id );
+			update_option( 'cfm_authentication_key', $auth_key );
+			update_option( 'cfm_authentication_name', $user_name );
+			update_option( 'cfm_authentication_date_added', current_time( 'mysql' ) );
+
+			// create own db table for subsite.
+			if ( is_multisite() ) {
+				global $wpdb;
+
+				// cfm_shows table.
+				$cfm_shows           = $wpdb->prefix . 'cfm_shows';
+				$cfm_shows_structure = "
+					CREATE TABLE IF NOT EXISTS `{$cfm_shows}`(
+						id bigint(20) NOT NULL AUTO_INCREMENT,
+						show_id varchar(40) NOT NULL,
+						cfm_option varchar(100) NOT NULL,
+						cfm_value longtext CHARACTER SET utf8 COLLATE utf8_general_ci NULL DEFAULT '',
+						PRIMARY KEY (id)
+					) DEFAULT CHARACTER SET utf8 COLLATE utf8_general_ci;
+				";
+
+				require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+
+				dbDelta( $cfm_shows_structure );
+			}
+
+			echo 'success';
 
 			wp_die();
 
@@ -158,39 +163,43 @@ if ( ! class_exists( 'CFMH_Hosting_Authentication' ) ) :
 		 */
 		public static function remove_authentication() {
 
-			$output = 'Something went wrong! Please refresh the page and try again.';
-
-			if ( isset( $_POST['_nonce'] ) && wp_verify_nonce( $_POST['_nonce'], '_cfm_nonce' ) ) {
-
-				// delete all shows.
-				$current_shows = cfm_get_show_ids();
-
-				if ( ! empty( $current_shows ) ) {
-
-					foreach ( $current_shows as $show_id ) {
-						$disconnect_show = cfm_disconnect_captivate_show($show_id);
-						if ( $disconnect_show ) {
-							// success - do nothing.
-						}
-					}
-
-					// delete show info.
-					global $wpdb;
-					$table_name = $wpdb->prefix . 'cfm_shows';
-					$delete     = $wpdb->query( "TRUNCATE TABLE $table_name" );
-				}
-
-				// delete user credentials.
-				delete_option( 'cfm_authentication_id' );
-				delete_option( 'cfm_authentication_key' );
-				delete_transient( 'cfm_authentication_token' );
-				update_option( 'cfm_authentication_date_removed', current_time( 'mysql' ) );
-
-				$output = 'success';
-
+			if ( ! current_user_can( 'manage_options' ) ) {
+				echo esc_html__( 'ERROR: Unauthorized request.', 'text-domain' );
+				wp_die();
 			}
 
-			echo $output;
+			$nonce = isset( $_POST['_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_nonce'] ) ) : '';
+
+			if ( ! $nonce || ! wp_verify_nonce( $nonce, '_cfm_nonce' ) ) {
+				echo esc_html__( 'Something went wrong! Please refresh the page and try again.', 'text-domain' );
+				wp_die();
+			}
+
+			// delete all shows.
+			$current_shows = cfm_get_show_ids();
+
+			if ( ! empty( $current_shows ) ) {
+
+				foreach ( $current_shows as $show_id ) {
+					$disconnect_show = cfm_disconnect_captivate_show( $show_id );
+					if ( $disconnect_show ) {
+						// success - do nothing.
+					}
+				}
+
+				// delete show info.
+				global $wpdb;
+				$table_name = $wpdb->prefix . 'cfm_shows';
+				$wpdb->query( "TRUNCATE TABLE `{$table_name}`" );
+			}
+
+			// delete user credentials.
+			delete_option( 'cfm_authentication_id' );
+			delete_option( 'cfm_authentication_key' );
+			delete_transient( 'cfm_authentication_token' );
+			update_option( 'cfm_authentication_date_removed', current_time( 'mysql' ) );
+
+			echo 'success';
 
 			wp_die();
 

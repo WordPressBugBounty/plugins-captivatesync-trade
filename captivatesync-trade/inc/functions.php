@@ -269,26 +269,55 @@ if ( ! function_exists( 'cfm_get_captivate_episode' ) ) :
 	 *
 	 * @return array | string
 	 */
-    function cfm_get_captivate_episode( $episode_id ) {
+	function cfm_get_captivate_episode( $episode_id ) {
 
 		if ( ! $episode_id ) return false;
 
-		$response = wp_remote_get( CFMH_API_URL . '/episodes/' . $episode_id, array(
-			'timeout' => 500,
-			'headers' => array(
-				'Authorization' => 'Bearer ' . get_transient( 'cfm_authentication_token' ),
-			),
-		));
-
-		// Debugging.
-		cfm_generate_log('GET CAPTIVATE EPISODE', $response);
-
-		if ( !is_wp_error($response) ) {
-			$response_data = json_decode(wp_remote_retrieve_body($response));
-			return isset($response_data->episode) ? $response_data->episode : false;
+		$episode_id = sanitize_text_field( (string) $episode_id );
+		if ( '' === $episode_id ) {
+			return false;
 		}
 
-		return false;
+		$response = wp_remote_get(
+			CFMH_API_URL . '/episodes/' . rawurlencode( $episode_id ),
+			array(
+				'timeout' => 500,
+				'headers' => array(
+					'Authorization' => 'Bearer ' . get_transient( 'cfm_authentication_token' ),
+				),
+			)
+		);
+
+		// Debugging.
+		cfm_generate_log( 'GET CAPTIVATE EPISODE', $response );
+
+		if ( is_wp_error( $response ) || ! is_array( $response ) ) {
+			return false;
+		}
+
+		$status_code = (int) wp_remote_retrieve_response_code( $response );
+		$body        = wp_remote_retrieve_body( $response );
+
+		// Only a 404 confirms the episode does not exist on Captivate.
+		if ( 404 === $status_code ) {
+			return 'not_found';
+		}
+
+		if ( $status_code < 200 || $status_code >= 300 || ! is_string( $body ) || '' === $body ) {
+			return false;
+		}
+
+		$trimmed_body = trim( $body );
+		if ( 'Unauthorized' === $trimmed_body || false !== stripos( $trimmed_body, 'unauthorized' ) ) {
+			return false;
+		}
+
+		$response_data = json_decode( $trimmed_body );
+		if ( JSON_ERROR_NONE !== json_last_error() || ! is_object( $response_data ) || ! isset( $response_data->episode ) || ! is_object( $response_data->episode ) ) {
+			return false;
+		}
+
+		return $response_data->episode;
 	}
 endif;
 
@@ -1312,11 +1341,14 @@ if ( ! function_exists( 'cfm_sync_wp_episode' ) ) :
 
 		$show_id    = sanitize_text_field( (string) $show_id );
 		$episode_id = sanitize_text_field( (string) $episode_id );
+		$do         = is_string( $do ) ? strtolower( trim( $do ) ) : 'update';
 
-		// Scope lookup to both episode ID and show ID.
+		$active_statuses = array( 'publish', 'draft', 'future', 'private' );
+
+		// Scope lookup to both episode ID and show ID (excluding 'trash').
 		$get_episode = array(
 			'post_type'      => 'captivate_podcast',
-			'post_status'    => array( 'publish', 'draft', 'future', 'private' ),
+			'post_status'    => $active_statuses,
 			'posts_per_page' => 1,
 			'meta_query'     => array(
 				'relation' => 'AND',
@@ -1336,14 +1368,19 @@ if ( ! function_exists( 'cfm_sync_wp_episode' ) ) :
 
 		// DELETE WP EPISODE
 		if ( 'delete' === $do ) {
-			// Confirm with Captivate API before trashing; if still active for this show, do not trash.
+			// Fail closed unless Captivate explicitly confirms 404 (not found).
 			$captivate_episode = cfm_get_captivate_episode( $episode_id );
-			if ( is_array( $captivate_episode ) && ! empty( $captivate_episode ) ) {
-				$remote_show_id = isset( $captivate_episode['shows_id'] ) ? (string) $captivate_episode['shows_id']
-					: ( isset( $captivate_episode['show_id'] ) ? (string) $captivate_episode['show_id'] : '' );
-				if ( '' !== $remote_show_id && $remote_show_id === $show_id ) {
-					return false;
+
+			if ( 'not_found' !== $captivate_episode ) {
+				if ( is_object( $captivate_episode ) && isset( $captivate_episode->shows_id ) ) {
+					$remote_show_id = (string) $captivate_episode->shows_id;
+					if ( '' !== $remote_show_id && $remote_show_id === $show_id ) {
+						return false;
+					}
 				}
+
+				// API error, auth error, unexpected response.
+				return false;
 			}
 
 			if ( $episode->have_posts() ) {
@@ -1355,70 +1392,98 @@ if ( ! function_exists( 'cfm_sync_wp_episode' ) ) :
 			return true;
 		}
 
+		if ( ! in_array( $do, array( 'create', 'update' ), true ) ) {
+			return false;
+		}
+
+		$existing_post_id = 0;
+		if ( $episode->have_posts() ) {
+			$episode->the_post();
+			$existing_post_id = (int) get_the_ID();
+			wp_reset_postdata();
+		} else {
+			// Guard against concurrent webhooks or posts missing cfm_show_id meta (excluding 'trash').
+			$existing = get_posts(
+				array(
+					'post_type'      => 'captivate_podcast',
+					'post_status'    => $active_statuses,
+					'posts_per_page' => 1,
+					'fields'         => 'ids',
+					'meta_query'     => array(
+						array(
+							'key'     => 'cfm_episode_id',
+							'value'   => $episode_id,
+							'compare' => '=',
+						),
+					),
+				)
+			);
+
+			if ( ! empty( $existing ) ) {
+				$existing_post_id = (int) $existing[0];
+			}
+		}
+
+		// For 'create', do not update an existing active post or insert a duplicate.
+		if ( 'create' === $do && $existing_post_id > 0 ) {
+			return true;
+		}
+
 		$captivate_episode = cfm_get_captivate_episode( $episode_id );
-		if ( ! $captivate_episode ) {
+		if ( ! is_object( $captivate_episode ) ) {
 			return false;
 		}
 
 		$captivate_episode_data = cfm_episodes_data_array( $captivate_episode, $episode_id );
 
 		// Verify the episode actually belongs to the requested show before creating/updating.
-		$episode_show_id = isset( $captivate_episode_data['show_id'] ) ? (string) $captivate_episode_data['show_id'] : $show_id;
-		if ( $episode_show_id !== $show_id ) {
+		$episode_show_id = isset( $captivate_episode_data['shows_id'] ) ? (string) $captivate_episode_data['shows_id'] : '';
+		if ( '' === $episode_show_id || $episode_show_id !== $show_id ) {
 			return false;
 		}
 
 		$published_date = $captivate_episode_data['published_date'];
 		$published_date = date( 'Y-m-d H:i:s', strtotime( $published_date ) );
 
-		if ( $episode->have_posts() ) {
-			$episode->the_post();
-			$pid = get_the_ID();
-
+		if ( $existing_post_id > 0 ) {
 			// UPDATE WP EPISODE
-			if ( 'update' === $do ) {
-				$update_post_data = array(
-					'ID'            => $pid,
-					'post_title'    => wp_encode_emoji( $captivate_episode_data['title'] ),
-					'post_content'  => wp_filter_post_kses( wp_encode_emoji( $captivate_episode_data['shownotes'] ) ),
-					'post_date'     => $published_date,
-					'post_date_gmt' => get_gmt_from_date( $published_date, 'Y-m-d H:i:s' ),
-					'edit_date'     => true,
-				);
+			$update_post_data = array(
+				'ID'            => $existing_post_id,
+				'post_title'    => wp_encode_emoji( $captivate_episode_data['title'] ),
+				'post_content'  => wp_filter_post_kses( wp_encode_emoji( $captivate_episode_data['shownotes'] ) ),
+				'post_date'     => $published_date,
+				'post_date_gmt' => get_gmt_from_date( $published_date, 'Y-m-d H:i:s' ),
+				'edit_date'     => true,
+			);
 
-				$status                          = $captivate_episode_data['status'];
-				$update_post_data['post_status'] = cfm_get_episode_status( $status );
+			$status                          = $captivate_episode_data['status'];
+			$update_post_data['post_status'] = cfm_get_episode_status( $status );
 
-				if ( $captivate_episode_data['slug'] && $captivate_episode_data['slug'] !== null && $captivate_episode_data['slug'] !== '0' ) {
-					$update_post_data['post_name'] = $captivate_episode_data['slug'];
-				}
-
-				wp_update_post( $update_post_data );
-				cfm_update_episode_meta( $pid, $captivate_episode_data );
+			if ( $captivate_episode_data['slug'] && $captivate_episode_data['slug'] !== null && $captivate_episode_data['slug'] !== '0' ) {
+				$update_post_data['post_name'] = $captivate_episode_data['slug'];
 			}
 
-			wp_reset_postdata();
+			wp_update_post( $update_post_data );
+			cfm_update_episode_meta( $existing_post_id, $captivate_episode_data );
 		} else {
-			// CREATE WP EPISODE
-			if ( $do == 'create' ) {
-				$post_data = array(
-					'post_title'    => wp_encode_emoji( $captivate_episode_data['title'] ),
-					'post_content'  => wp_filter_post_kses( wp_encode_emoji( $captivate_episode_data['shownotes'] ) ),
-					'post_author'   => cfm_get_show_author( $show_id ),
-					'post_type'     => 'captivate_podcast',
-					'post_date'     => $published_date,
-					'post_date_gmt' => get_gmt_from_date( $published_date, 'Y-m-d H:i:s' ),
-				);
+			// CREATE WP EPISODE (handles 'create' and 'update' when no active post exists yet)
+			$post_data = array(
+				'post_title'    => wp_encode_emoji( $captivate_episode_data['title'] ),
+				'post_content'  => wp_filter_post_kses( wp_encode_emoji( $captivate_episode_data['shownotes'] ) ),
+				'post_author'   => cfm_get_show_author( $show_id ),
+				'post_type'     => 'captivate_podcast',
+				'post_date'     => $published_date,
+				'post_date_gmt' => get_gmt_from_date( $published_date, 'Y-m-d H:i:s' ),
+			);
 
-				if ( $captivate_episode_data['slug'] ) {
-					$post_data['post_name'] = $captivate_episode_data['slug'];
-				}
-				$post_data['post_status'] = cfm_get_episode_status( $captivate_episode_data['status'] );
+			if ( $captivate_episode_data['slug'] ) {
+				$post_data['post_name'] = $captivate_episode_data['slug'];
+			}
+			$post_data['post_status'] = cfm_get_episode_status( $captivate_episode_data['status'] );
 
-				$inserted_pid = wp_insert_post( $post_data );
-				if ( ! is_wp_error( $inserted_pid ) && $inserted_pid ) {
-					cfm_update_episode_meta( $inserted_pid, $captivate_episode_data );
-				}
+			$inserted_pid = wp_insert_post( $post_data );
+			if ( ! is_wp_error( $inserted_pid ) && $inserted_pid ) {
+				cfm_update_episode_meta( $inserted_pid, $captivate_episode_data );
 			}
 		}
 
@@ -1952,12 +2017,28 @@ if ( ! function_exists( 'cfm_translate_dynamic_text' ) ) :
 			if ( preg_match( '/^[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*$/', $dt_var ) ) {
 
 				if ( strpos( $dt_var, 'd-show' ) !== false ) {
+					$blocked_show_vars = array( 'd-show-sync-key' );
+
+					if ( in_array( $dt_var, $blocked_show_vars, true ) || in_array( $dt_var, $exclude_var, true ) ) {
+						$content = str_replace( '{{' . $dt_var . '}}', '', $content );
+						continue;
+					}
+
 					$dt_show_selector = explode( 'd-show-', $dt_var );
-					$dt_show_selector = str_replace( '-', '_', $dt_show_selector[1] );
-					$dt_show_info = cfm_get_show_dynamic_text( $show_id, $dt_show_selector );
-					$content = str_replace( '{{' . $dt_var . '}}', $dt_show_info, $content );
+					if ( isset( $dt_show_selector[1] ) ) {
+						$dt_show_selector = str_replace( '-', '_', $dt_show_selector[1] );
+						$dt_show_info     = cfm_get_show_dynamic_text( $show_id, $dt_show_selector );
+						$content          = str_replace( '{{' . $dt_var . '}}', $dt_show_info, $content );
+					}
 				}
 				else if ( strpos( $dt_var, 'd-episode' ) !== false ) {
+
+					$blocked_episode_vars = array( 'd-episode-sync-key' );
+
+					if ( in_array( $dt_var, $blocked_episode_vars, true ) ) {
+						$content = str_replace( '{{' . $dt_var . '}}', '', $content );
+						continue;
+					}
 
 					if ( strpos( $dt_var, 'd-episode-idea' ) !== false ) {
 						if ( ! in_array( 'd-episode-idea', $exclude_var ) ) {
@@ -2853,5 +2934,44 @@ if ( ! function_exists( 'cfm_custom_taxonomy_submenus' ) ) :
 				null
 			);
 		}
+	}
+endif;
+
+if ( ! function_exists( 'cfm_verify_episode_deleted' ) ) :
+	/**
+	 * Verify that an episode is deleted or no longer active on Captivate for a given show.
+	 *
+	 * @since 3.3.6
+	 *
+	 * @param string $show_id    The show ID.
+	 * @param string $episode_id The episode ID.
+	 * @return bool True if no longer active on the show, false if still present for the show.
+	 */
+	function cfm_verify_episode_deleted( $show_id, $episode_id ) {
+		$show_id    = sanitize_text_field( (string) $show_id );
+		$episode_id = sanitize_text_field( (string) $episode_id );
+
+		if ( '' === $show_id || '' === $episode_id || ! function_exists( 'cfm_get_captivate_episode' ) ) {
+			return false;
+		}
+
+		$episode = cfm_get_captivate_episode( $episode_id );
+
+		// No episode object returned means it is absent/deleted on Captivate.
+		if ( ! is_object( $episode ) ) {
+			return true;
+		}
+
+		$remote_show_id = '';
+		if ( isset( $episode->shows_id ) ) {
+			$remote_show_id = (string) $episode->shows_id;
+		}
+
+		// If Captivate still reports the episode for this show, do not trash it.
+		if ( '' !== $remote_show_id && hash_equals( $show_id, $remote_show_id ) ) {
+			return false;
+		}
+
+		return true;
 	}
 endif;

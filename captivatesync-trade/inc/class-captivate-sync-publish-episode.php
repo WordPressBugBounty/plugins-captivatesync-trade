@@ -955,22 +955,34 @@ if ( ! class_exists( 'CFMH_Hosting_Publish_Episode' ) ) :
 		 * @return string
 		 */
 		public static function change_shownotes_template() {
+			$nonce = isset( $_POST['_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_nonce'] ) ) : '';
 
-			$output = 'error';
+			if ( ! current_user_can( 'edit_posts' ) || ! $nonce || ! wp_verify_nonce( $nonce, '_cfm_nonce' ) ) {
+				echo 'error';
+				wp_die();
+			}
 
-			$show_id = isset( $_POST['show_id'] ) ? sanitize_text_field( wp_unslash( $_POST['show_id'] ) ) : '';
+			$output        = 'error';
+			$show_id       = isset( $_POST['show_id'] ) ? sanitize_text_field( wp_unslash( $_POST['show_id'] ) ) : '';
 			$template_name = isset( $_POST['template_name'] ) ? sanitize_text_field( wp_unslash( $_POST['template_name'] ) ) : '';
 
-			if ( '' != $show_id && '' != $template_name ) {
+			if ( ! current_user_can( 'edit_others_posts' ) ) {
+				$user_shows = get_user_meta( get_current_user_id(), 'cfm_user_shows', true );
+				if ( ! is_array( $user_shows ) || ! in_array( $show_id, $user_shows ) ) {
+					echo 'error';
+					wp_die();
+				}
+			}
+
+			if ( '' !== $show_id && '' !== $template_name ) {
 				$shownotes_template = cfm_get_dynamic_text( $show_id, array( 'shownotes_template' ), array( $template_name ) );
 
-				$template_value = $shownotes_template[$template_name]['value'];
-
-				$output = $template_value;
+				if ( is_array( $shownotes_template ) && isset( $shownotes_template[ $template_name ]['value'] ) ) {
+					$output = wp_filter_kses( $shownotes_template[ $template_name ]['value'] );
+				}
 			}
 
 			echo $output;
-
 			wp_die();
 		}
 
@@ -981,21 +993,50 @@ if ( ! class_exists( 'CFMH_Hosting_Publish_Episode' ) ) :
 		 * @return string
 		 */
 		public static function insert_static_block() {
+			$nonce = isset( $_POST['_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_nonce'] ) ) : '';
 
-			$output = 'error';
+			if ( ! current_user_can( 'edit_posts' ) || ! $nonce || ! wp_verify_nonce( $nonce, '_cfm_nonce' ) ) {
+				echo 'error';
+				wp_die();
+			}
 
-			$show_id = isset( $_POST['show_id'] ) ? sanitize_text_field( wp_unslash( $_POST['show_id'] ) ) : '';
-			$post_id = isset( $_POST['post_id'] ) ? sanitize_text_field( wp_unslash( $_POST['post_id'] ) ) : '';
+			$output         = 'error';
+			$show_id        = isset( $_POST['show_id'] ) ? sanitize_text_field( wp_unslash( $_POST['show_id'] ) ) : '';
+			$post_id        = isset( $_POST['post_id'] ) ? absint( wp_unslash( $_POST['post_id'] ) ) : 0;
 			$data_reference = isset( $_POST['data_reference'] ) ? sanitize_text_field( wp_unslash( $_POST['data_reference'] ) ) : '';
 
-			if ( '' != $show_id && '' != $data_reference ) {
-				$block = cfm_get_dynamic_text( $show_id, array( 'snippet' ), array( $data_reference ) );
-				$exclude = array( 'd-episode-title', 'd-episode-number', 'd-episode-season', 'd-episode-type', 'd-episode-explicit' );
-				$output = cfm_translate_dynamic_text( $show_id, $post_id, $block[$data_reference]['value'], $exclude );
+			if ( '' === $show_id ) {
+				echo 'error';
+				wp_die();
+			}
+
+			if ( ! current_user_can( 'edit_others_posts' ) ) {
+				$user_shows = get_user_meta( get_current_user_id(), 'cfm_user_shows', true );
+				if ( ! is_array( $user_shows ) || ! in_array( $show_id, $user_shows, true ) ) {
+					echo 'error';
+					wp_die();
+				}
+			}
+
+			if ( $post_id > 0 ) {
+				$post_show_id = get_post_meta( $post_id, 'cfm_show_id', true );
+
+				if ( ! current_user_can( 'edit_post', $post_id ) || ( '' !== $post_show_id && $post_show_id !== $show_id ) ) {
+					echo 'error';
+					wp_die();
+				}
+			}
+
+			if ( '' !== $data_reference ) {
+				$block   = cfm_get_dynamic_text( $show_id, array( 'snippet' ), array( $data_reference ) );
+				$exclude = array( 'd-episode-title', 'd-episode-number', 'd-episode-season', 'd-episode-type', 'd-episode-explicit', 'd-show-sync-key' );
+
+				if ( is_array( $block ) && isset( $block[ $data_reference ]['value'] ) ) {
+					$output = cfm_translate_dynamic_text( $show_id, $post_id, $block[ $data_reference ]['value'], $exclude );
+				}
 			}
 
 			echo $output;
-
 			wp_die();
 		}
 
@@ -1006,27 +1047,56 @@ if ( ! class_exists( 'CFMH_Hosting_Publish_Episode' ) ) :
 		 * @return string
 		 */
 		public static function insert_static_shortcode() {
+			$nonce = isset( $_POST['_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_nonce'] ) ) : '';
 
-			$output = 'error';
+			if ( ! current_user_can( 'edit_posts' ) || ! $nonce || ! wp_verify_nonce( $nonce, '_cfm_nonce' ) ) {
+				echo 'error';
+				wp_die();
+			}
 
-			$show_id = isset( $_POST['show_id'] ) ? sanitize_text_field( wp_unslash( $_POST['show_id'] ) ) : '';
-			$post_id = isset( $_POST['post_id'] ) ? sanitize_text_field( wp_unslash( $_POST['post_id'] ) ) : '';
+			$output         = 'error';
+			$show_id        = isset( $_POST['show_id'] ) ? sanitize_text_field( wp_unslash( $_POST['show_id'] ) ) : '';
+			$post_id        = isset( $_POST['post_id'] ) ? absint( wp_unslash( $_POST['post_id'] ) ) : 0;
 			$data_reference = isset( $_POST['data_reference'] ) ? sanitize_text_field( wp_unslash( $_POST['data_reference'] ) ) : '';
-			$data_type = isset( $_POST['data_type'] ) ? sanitize_text_field( wp_unslash( $_POST['data_type'] ) ) : 'custom';
+			$data_type      = isset( $_POST['data_type'] ) ? sanitize_text_field( wp_unslash( $_POST['data_type'] ) ) : 'custom';
 
-			if ( '' != $show_id && '' != $data_reference ) {
-				$exclude = array( 'd-episode-title', 'd-episode-number', 'd-episode-season', 'd-episode-type', 'd-episode-explicit' );
-				if ( 'custom' == $data_type ) {
-					$shortcode = cfm_get_dynamic_text( $show_id, array( 'variable' ), array( $data_reference ) );
-					$output = cfm_translate_dynamic_text( $show_id, $post_id, $shortcode[$data_reference]['value'], $exclude );
+			if ( '' === $show_id ) {
+				echo 'error';
+				wp_die();
+			}
+
+			if ( ! current_user_can( 'edit_others_posts' ) ) {
+				$user_shows = get_user_meta( get_current_user_id(), 'cfm_user_shows', true );
+				if ( ! is_array( $user_shows ) || ! in_array( $show_id, $user_shows, true ) ) {
+					echo 'error';
+					wp_die();
 				}
-				else {
+			}
+
+			if ( $post_id > 0 ) {
+				$post_show_id = get_post_meta( $post_id, 'cfm_show_id', true );
+
+				if ( ! current_user_can( 'edit_post', $post_id ) || ( '' !== $post_show_id && $post_show_id !== $show_id ) ) {
+					echo 'error';
+					wp_die();
+				}
+			}
+
+			if ( '' !== $data_reference ) {
+				$exclude = array( 'd-episode-title', 'd-episode-number', 'd-episode-season', 'd-episode-type', 'd-episode-explicit', 'd-episode-sync-key' );
+
+				if ( 'custom' === $data_type ) {
+					$shortcode = cfm_get_dynamic_text( $show_id, array( 'variable' ), array( $data_reference ) );
+
+					if ( is_array( $shortcode ) && isset( $shortcode[ $data_reference ]['value'] ) ) {
+						$output = cfm_translate_dynamic_text( $show_id, $post_id, $shortcode[ $data_reference ]['value'], $exclude );
+					}
+				} else {
 					$output = cfm_translate_dynamic_text( $show_id, $post_id, '{{' . $data_reference . '}}', $exclude );
 				}
 			}
 
 			echo $output;
-
 			wp_die();
 		}
 
@@ -1038,101 +1108,131 @@ if ( ! class_exists( 'CFMH_Hosting_Publish_Episode' ) ) :
 		 */
 		public static function render_dt_variables() {
 
-			$output = 'error';
+			$nonce = isset( $_POST['_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_nonce'] ) ) : '';
+
+			if ( ! current_user_can( 'edit_posts' ) || ! $nonce || ! wp_verify_nonce( $nonce, '_cfm_nonce' ) ) {
+				echo 'error';
+				wp_die();
+			}
 
 			$show_id = isset( $_POST['show_id'] ) ? sanitize_text_field( wp_unslash( $_POST['show_id'] ) ) : '';
-			$content = isset( $_POST['content'] ) ? wp_filter_post_kses( $_POST['content'] ) : '';
-			$post_id = isset( $_POST['post_id'] ) ? sanitize_text_field( wp_unslash( $_POST['post_id'] ) ) : 0;
-			$post_id = (int) $post_id;
+			$content = isset( $_POST['content'] ) ? wp_filter_post_kses( wp_unslash( $_POST['content'] ) ) : '';
+			$post_id = isset( $_POST['post_id'] ) ? absint( wp_unslash( $_POST['post_id'] ) ) : 0;
 
-			$dt = cfm_get_dynamic_text( $show_id, array( 'snippet', 'variable' ), array( 'all' ) );
+			if ( '' === $show_id ) {
+				echo 'error';
+				wp_die();
+			}
+
+			if ( ! current_user_can( 'edit_others_posts' ) ) {
+				$user_shows = get_user_meta( get_current_user_id(), 'cfm_user_shows', true );
+				if ( ! is_array( $user_shows ) || ! in_array( $show_id, $user_shows, true ) ) {
+					echo 'error';
+					wp_die();
+				}
+			}
+
+			if ( $post_id > 0 ) {
+				$post_show_id = get_post_meta( $post_id, 'cfm_show_id', true );
+
+				if ( ! current_user_can( 'edit_post', $post_id ) || ( '' !== $post_show_id && $post_show_id !== $show_id ) ) {
+					echo 'error';
+					wp_die();
+				}
+			}
+
+			$dt          = cfm_get_dynamic_text( $show_id, array( 'snippet', 'variable' ), array( 'all' ) );
+			$names_array = array();
 
 			preg_match_all( '/{{([^{}]*)}}/', $content, $matches );
-			$names_array = array();
 
 			if ( ! empty( $matches[1] ) ) {
 				foreach ( $matches[1] as $dt_var ) {
 
-					// translate only valid slug.
+					// Translate only valid slug.
 					if ( preg_match( '/^[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)*$/', $dt_var ) ) {
 
+						$name_human = 'Unrecognized Variable';
+
 						if ( strpos( $dt_var, 'd-show' ) !== false ) {
-							$dt_show_selector = explode( 'd-show-', $dt_var );
-							$dt_show_label = str_replace( '-', ' ', $dt_show_selector[1] );
-							$marketing_links = cfm_get_show_marketing_links( $show_id );
+							$blocked_show_vars = array( 'd-show-sync-key' );
 
-							$name_human = 'Podcast ' . ucwords( $dt_show_label );
+							if ( ! in_array( $dt_var, $blocked_show_vars, true ) ) {
+								$dt_show_selector = explode( 'd-show-', $dt_var );
+								$dt_show_label    = isset( $dt_show_selector[1] ) ? str_replace( '-', ' ', $dt_show_selector[1] ) : '';
 
-							// affiliate link.
-							if ( 'd-show-affiliate-link' == $dt_var ) {
-								if ( ! empty( $marketing_links ) && $marketing_links->affiliate ) {
-									$name_human = 'Captivate Affiliate Link';
-								}
-								else {
-									$name_human = 'Unrecognized Variable';
+								if ( 'd-show-affiliate-link' === $dt_var ) {
+									$marketing_links = cfm_get_show_marketing_links( $show_id );
+									if ( ! empty( $marketing_links ) && ! empty( $marketing_links->affiliate ) ) {
+										$name_human = 'Captivate Affiliate Link';
+									}
+								} elseif ( 'd-show-support-link' === $dt_var ) {
+									$name_human = 'Tipping/Membership Link';
+								} elseif ( '' !== $dt_show_label ) {
+									$name_human = 'Podcast ' . ucwords( $dt_show_label );
 								}
 							}
+						} elseif ( strpos( $dt_var, 'd-episode' ) !== false ) {
+							$blocked_episode_vars = array( 'd-episode-sync-key' );
 
-							// Tipping/Membership link.
-							if ( 'd-show-support-link' == $dt_var ) {
-								$name_human = 'Tipping/Membership Link';
+							if ( ! in_array( $dt_var, $blocked_episode_vars, true ) ) {
+								$dt_episode_selector = explode( 'd-episode-', $dt_var );
+								if ( isset( $dt_episode_selector[1] ) && '' !== $dt_episode_selector[1] ) {
+									$name_human = 'Episode ' . ucwords( str_replace( '-', ' ', $dt_episode_selector[1] ) );
+								}
 							}
-
-						}
-						else if ( strpos( $dt_var, 'd-episode' ) !== false ) {
-							$dt_episode_selector = explode( 'd-episode-', $dt_var );
-							$dt_episode_label = str_replace( '-', ' ', $dt_episode_selector[1] );
-							$name_human = 'Episode ' . ucwords( $dt_episode_label );
-						}
-						else if ( strpos( $dt_var, 'd-guest' ) !== false ) {
+						} elseif ( strpos( $dt_var, 'd-guest' ) !== false ) {
 							$dt_guest_selector = explode( 'd-guest-', $dt_var );
-							$name_human = ucwords( cfm_get_guest_dynamic_text( $show_id, $post_id, $dt_guest_selector[1], 'label' ) );
-						}
-						else if ( strpos( $dt_var, 'd-short-link' ) !== false ) {
+							if ( isset( $dt_guest_selector[1] ) && '' !== $dt_guest_selector[1] ) {
+								$guest_label = cfm_get_guest_dynamic_text( $show_id, $post_id, $dt_guest_selector[1], 'label' );
+								if ( is_string( $guest_label ) && '' !== $guest_label ) {
+									$name_human = ucwords( $guest_label );
+								}
+							}
+						} elseif ( strpos( $dt_var, 'd-short-link' ) !== false ) {
 							$dt_short_link_selector = explode( 'd-short-link-', $dt_var );
-							$name_human = ucwords( cfm_get_attribution_link_dynamic_text( $show_id, $dt_short_link_selector[1], 'label' ) );
-						}
-						else if ( strpos( $dt_var, 'd-research-links-list' ) !== false ) {
+							if ( isset( $dt_short_link_selector[1] ) && '' !== $dt_short_link_selector[1] ) {
+								$link_label = cfm_get_attribution_link_dynamic_text( $show_id, $dt_short_link_selector[1], 'label' );
+								if ( is_string( $link_label ) && '' !== $link_label ) {
+									$name_human = ucwords( $link_label );
+								}
+							}
+						} elseif ( strpos( $dt_var, 'd-research-links-list' ) !== false ) {
 							$name_human = 'Research Links';
-						}
-						else if ( strpos( $dt_var, 'd-condition-ep' ) !== false ) {
+						} elseif ( strpos( $dt_var, 'd-condition-ep' ) !== false ) {
 							$dt_condition_ep_selector = explode( 'd-condition-ep-', $dt_var );
+							$cond_key                   = isset( $dt_condition_ep_selector[1] ) ? $dt_condition_ep_selector[1] : '';
 
-							switch ( $dt_condition_ep_selector[1] ) {
-								case "type-full":
-									$ep_name_human = 'If (Episode is Full) {';
+							switch ( $cond_key ) {
+								case 'type-full':
+									$name_human = 'If (Episode is Full) {';
 									break;
-								case "type-trailer":
-									$ep_name_human = 'If (Episode is Trailer) {';
+								case 'type-trailer':
+									$name_human = 'If (Episode is Trailer) {';
 									break;
-								case "type-bonus":
-									$ep_name_human = 'If (Episode is Bonus) {';
+								case 'type-bonus':
+									$name_human = 'If (Episode is Bonus) {';
 									break;
-								case "has-guests":
-									$ep_name_human = 'If (Episode has Guests) {';
+								case 'has-guests':
+									$name_human = 'If (Episode has Guests) {';
 									break;
 								default:
-									$ep_name_human = 'If (Episode is ' . str_replace( '-', ' ', $dt_condition_ep_selector[1] ) . ') {';
+									if ( '' !== $cond_key ) {
+										$name_human = 'If (Episode is ' . str_replace( '-', ' ', $cond_key ) . ') {';
+									}
 							}
-							$name_human = $ep_name_human;
-						}
-						else if ( strpos( $dt_var, 'd-condition-end' ) !== false ) {
+						} elseif ( strpos( $dt_var, 'd-condition-end' ) !== false ) {
 							$name_human = '} end if';
-						}
-						else {
-							$name_human = ucwords( $dt[$dt_var]['name_human'] );
+						} elseif ( is_array( $dt ) && isset( $dt[ $dt_var ]['name_human'] ) && '' !== $dt[ $dt_var ]['name_human'] ) {
+							$name_human = ucwords( $dt[ $dt_var ]['name_human'] );
 						}
 
-						$names_array[$dt_var] = $name_human;
-
+						$names_array[ $dt_var ] = $name_human;
 					}
 				}
 			}
 
-			$output = json_encode( $names_array );
-
-			echo $output;
-
+			echo wp_json_encode( $names_array );
 			wp_die();
 		}
 

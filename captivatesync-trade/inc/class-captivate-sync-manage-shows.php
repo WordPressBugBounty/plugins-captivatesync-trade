@@ -49,86 +49,91 @@ if ( ! class_exists( 'CFMH_Hosting_Manage_Shows' ) ) :
 		 */
 		public static function manage_captivate_shows() {
 
-			$output = '';
-
-			if ( ! isset( $_POST['_nonce'] ) || ! wp_verify_nonce( $_POST['_nonce'], '_cfm_nonce' ) ) {
-				$output .= 'Something went wrong! Please refresh the page and try again.';
+			if ( ! current_user_can( 'edit_others_posts' ) ) {
+				echo esc_html__( 'ERROR: Unauthorized request.', 'text-domain' );
+				wp_die();
 			}
-			else {
 
-				if ( ! get_transient( 'cfm_authentication_token' ) ) {
+			$nonce = isset( $_POST['_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_nonce'] ) ) : '';
 
-					$output .= 'No authorization.';
+			if ( ! $nonce || ! wp_verify_nonce( $nonce, '_cfm_nonce' ) ) {
+				echo esc_html__( 'Something went wrong! Please refresh the page and try again.', 'text-domain' );
+				wp_die();
+			}
 
-				} else {
+			if ( ! get_transient( 'cfm_authentication_token' ) ) {
+				echo esc_html__( 'No authorization.', 'text-domain' );
+				wp_die();
+			}
 
-					$captivate_shows = cfm_get_captivate_shows();
+			$captivate_shows = cfm_get_captivate_shows();
 
-					if ( is_array( $captivate_shows ) ) {
+			if ( ! is_array( $captivate_shows ) ) {
+				echo esc_html__( 'Cannot get shows. Please contact support.', 'text-domain' );
+				wp_die();
+			}
 
-						if ( count( $captivate_shows ) >= 1 ) {
+			if ( count( $captivate_shows ) < 1 ) {
+				echo '<div class="cfm-shows-empty text-center pt-5 pb-5 mt-5 mb-5"><p>' . esc_html__( 'You haven’t created any podcasts with Captivate yet.', 'text-domain' ) . '</p>';
+				echo '<a class="btn btn-outline-primary" href="' . esc_url( CFMH_CAPTIVATE_URL . '/dashboard/new-podcast' ) . '" target="_blank">' . esc_html__( 'Create Your First', 'text-domain' ) . '</a></div>';
+				wp_die();
+			}
 
-							$current_shows = cfm_get_show_ids();
+			$output        = '';
+			$current_shows = cfm_get_show_ids();
 
-							$output .= '<ul>';
+			$output .= '<ul>';
 
-								$output .= '<li class="d-none d-md-block pt-2 pb-2"><div class="row align-items-center">';
-									$output .= '<div class="col-md-7 mb-lg-0"><strong>Podcast name</strong></div>';
-									$output .= '<div class="col-md-5 mb-2 mb-lg-0"><strong>Default author</strong></div>';
-								$output .= '</div></li>';
+				$output .= '<li class="d-none d-md-block pt-2 pb-2"><div class="row align-items-center">';
+					$output .= '<div class="col-md-7 mb-lg-0"><strong>' . esc_html__( 'Podcast name', 'text-domain' ) . '</strong></div>';
+					$output .= '<div class="col-md-5 mb-2 mb-lg-0"><strong>' . esc_html__( 'Default author', 'text-domain' ) . '</strong></div>';
+				$output .= '</div></li>';
 
-								$query_users_ids_by_role = [
-									'fields' => ['id'],
-									'role__in' => ['administrator', 'editor', 'author'],
-								];
-								$array_of_users = get_users( $query_users_ids_by_role );
-								$array_of_users_ids = array_map( function ( $user ) {
-									return $user->id;
-								}, $array_of_users );
-								$users_ids_list = implode( ',', $array_of_users_ids );
+				$query_users_ids_by_role = array(
+					'fields'   => array( 'ID' ),
+					'role__in' => array( 'administrator', 'editor', 'author' ),
+				);
+				$array_of_users     = get_users( $query_users_ids_by_role );
+				$array_of_users_ids = array_map(
+					function ( $user ) {
+						return $user->ID;
+					},
+					$array_of_users
+				);
+				$users_ids_list     = implode( ',', $array_of_users_ids );
 
-								foreach ( $captivate_shows as $id => $show ) {
+				foreach ( $captivate_shows as $id => $show ) {
 
-									$author_id = cfm_get_show_info( $show->id, 'wp_author_id' );
+					$author_id = cfm_get_show_info( $show->id, 'wp_author_id' );
 
-									ob_start();
-									wp_dropdown_users( array(
-										'name' => 'author_for_show_' . $show->id,
-										'id'   => 'author_for_show_' . $show->id,
-										'show'   => 'display_name_with_login',
-										'class' => 'form-control form-control-sm',
-										'include' => $users_ids_list,
-										'selected' => ( $author_id ) ? $author_id : get_current_user_id(),
-									) );
-									$user_dropdown_html = ob_get_clean();
+					ob_start();
+					wp_dropdown_users(
+						array(
+							'name'     => 'author_for_show_' . $show->id,
+							'id'       => 'author_for_show_' . $show->id,
+							'show'     => 'display_name_with_login',
+							'class'    => 'form-control form-control-sm',
+							'include'  => $users_ids_list,
+							'selected' => ( $author_id ) ? $author_id : get_current_user_id(),
+						)
+					);
+					$user_dropdown_html = ob_get_clean();
 
-									$checked = in_array( $show->id, $current_shows ) ? ' checked="checked"' : '';
-									$private = '1' == $show->private ? '<i class="fal fa-lock me-2" aria-label="Private Podcast"></i>' : '';
-									$output .= '<li id="show-' . $show->id . '">';
+					$checked  = in_array( $show->id, $current_shows, true ) ? ' checked="checked"' : '';
+					$private  = '1' == $show->private ? '<i class="fal fa-lock me-2" aria-label="Private Podcast"></i>' : '';
+					$output  .= '<li id="show-' . esc_attr( $show->id ) . '">';
 
-										$output .= '<div class="row align-items-center">';
-											$output .= '<div class="col-md-7 mb-lg-0">';
-											$output .= '<label class="mb-0"><input type="checkbox" value="' . esc_attr( $show->id ) . '" name="shows_to_sync"' . $checked .'> ' . $private . esc_html( $show->title ) . '</label>';
-											$output .= '</div>';
-											$output .= '<div class="col-md-5 mb-2 mb-lg-0">' . $user_dropdown_html . '</div>';
-										$output .= '</div>';
+						$output .= '<div class="row align-items-center">';
+							$output .= '<div class="col-md-7 mb-lg-0">';
+							$output .= '<label class="mb-0"><input type="checkbox" value="' . esc_attr( $show->id ) . '" name="shows_to_sync"' . $checked . '> ' . $private . esc_html( $show->title ) . '</label>';
+							$output .= '</div>';
+							$output .= '<div class="col-md-5 mb-2 mb-lg-0">' . $user_dropdown_html . '</div>';
+						$output .= '</div>';
 
-									$output .= '</li>';
-								}
-
-							$output .= '</ul>';
-
-						}
-						else {
-							$output .= '<div class="cfm-shows-empty text-center pt-5 pb-5 mt-5 mb-5"><p>You haven’t created any podcasts with Captivate yet.</p>';
-							$output .= '<a class="btn btn-outline-primary" href="' . esc_url( CFMH_CAPTIVATE_URL . '/dashboard/new-podcast' ) . '" target="_blank">Create Your First</a></div>';
-						}
-					}
-					else {
-						$output .= 'Cannot get shows. Please contact support.';
-					}
+					$output .= '</li>';
 				}
-			}
+
+			$output .= '</ul>';
 
 			echo $output;
 
@@ -143,94 +148,100 @@ if ( ! class_exists( 'CFMH_Hosting_Manage_Shows' ) ) :
 		 */
 		public static function select_captivate_shows() {
 
-			$errors = array();
-			$output = array();
-			$success = array();
+			$output           = array();
 			$output['return'] = false;
 
-			if ( !isset($_POST['_nonce']) || !wp_verify_nonce($_POST['_nonce'], '_cfm_nonce') ) {
-				$output['message'] = 'Something went wrong! Please refresh the page and try again.';
+			if ( ! current_user_can( 'edit_others_posts' ) ) {
+				$output['message'] = 'ERROR: Unauthorized request.';
+				echo wp_json_encode( $output );
+				wp_die();
 			}
-			else {
-				$current_shows 	= cfm_get_show_ids();
-				$selected_shows = isset($_POST['shows']) ? array_map('sanitize_text_field', wp_unslash($_POST['shows'])) : array();
-				$show_authors = isset($_POST['authors']) ? array_map('sanitize_text_field', wp_unslash($_POST['authors'])) : array();
 
-				if ( ! empty($selected_shows) ) {
-					foreach ($selected_shows as $show_id) {
+			$nonce = isset( $_POST['_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_nonce'] ) ) : '';
 
-						if ( isset($show_authors['author_for_show_' . $show_id]) ) {
-							cfm_update_show_info($show_id, 'wp_author_id', $show_authors['author_for_show_' . $show_id]);
+			if ( ! $nonce || ! wp_verify_nonce( $nonce, '_cfm_nonce' ) ) {
+				$output['message'] = 'Something went wrong! Please refresh the page and try again.';
+				echo wp_json_encode( $output );
+				wp_die();
+			}
+
+			$success        = array();
+			$current_shows  = cfm_get_show_ids();
+			$selected_shows = isset( $_POST['shows'] ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['shows'] ) ) : array();
+			$show_authors   = isset( $_POST['authors'] ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['authors'] ) ) : array();
+
+			if ( ! empty( $selected_shows ) ) {
+				foreach ( $selected_shows as $show_id ) {
+
+					if ( isset( $show_authors[ 'author_for_show_' . $show_id ] ) ) {
+						cfm_update_show_info( $show_id, 'wp_author_id', absint( $show_authors[ 'author_for_show_' . $show_id ] ) );
+					}
+
+					if ( in_array( $show_id, $current_shows, true ) ) {
+						try {
+							cfm_sync_episodes( $show_id, array( 'create' ) );
+						} catch ( Exception $e ) {
+							cfm_generate_log( "SELECTEXISTINGSHOWS_CREATEPISODES ({$show_id})", $e->getMessage() );
+							continue;
 						}
+					} else {
+						$webhook            = array();
+						$webhook['webhook'] = get_site_url( null, '/wp-json/captivate-sync/v1/sync', null );
 
-						if ( in_array($show_id, $current_shows) ) {
-							try {
-								cfm_sync_episodes($show_id, array('create'));
-							} catch (Exception $e) {
-								cfm_generate_log("SELECTEXISTINGSHOWS_CREATEPISODES ({$show_id})", $e->getMessage());
-								continue;
-							}
-						}
-						else {
-							$webhook            = array();
-							$webhook['webhook'] = get_site_url(null, '/wp-json/captivate-sync/v1/sync', null);
+						$sync_shows = wp_remote_request(
+							CFMH_API_URL . '/shows/' . $show_id . '/sync',
+							array(
+								'timeout' => 500,
+								'method'  => 'PUT',
+								'body'    => $webhook,
+								'headers' => array(
+									'Authorization' => 'Bearer ' . get_transient( 'cfm_authentication_token' ),
+								),
+							)
+						);
 
-							$sync_shows = wp_remote_request(
-								CFMH_API_URL . '/shows/' . $show_id . '/sync',
-								array(
-									'timeout' => 500,
-									'method'  => 'PUT',
-									'body'    => $webhook,
-									'headers' => array(
-										'Authorization' => 'Bearer ' . get_transient( 'cfm_authentication_token' ),
-									),
-								)
+						// Debugging.
+						cfm_generate_log( 'SYNC SELECT SHOWS', $sync_shows );
+
+						if ( ! is_wp_error( $sync_shows ) && is_array( $sync_shows ) && 'Unauthorized' !== wp_remote_retrieve_body( $sync_shows ) ) {
+
+							$sync_shows = json_decode( wp_remote_retrieve_body( $sync_shows ) );
+
+							$success[] = array(
+								'id'      => $show_id,
+								'success' => $sync_shows->success,
+								'error'   => false == $sync_shows->success ? $sync_shows->errors[0] : false,
 							);
 
-							// Debugging.
-							cfm_generate_log( 'SYNC SELECT SHOWS', $sync_shows );
-
-							if ( !is_wp_error($sync_shows) && 'Unauthorized' !== $sync_shows['body'] && is_array($sync_shows) ) {
-
-								$sync_shows = json_decode($sync_shows['body']);
-
-								$success[] = array(
-									'id'      => $show_id,
-									'success' => $sync_shows->success,
-									'error'   => false == $sync_shows->success ? $sync_shows->errors[0] : false,
-								);
-
-								if ( $sync_shows->success ) {
-									cfm_sync_shows($show_id, $sync_shows->sync_key);
-									cfm_sync_episodes($show_id, array('create'));
-								}
+							if ( $sync_shows->success ) {
+								cfm_sync_shows( $show_id, $sync_shows->sync_key );
+								cfm_sync_episodes( $show_id, array( 'create' ) );
 							}
-							else {
-								$errors = "Can't connect to Captivate Sync.";
-							}
-						}
-
-						cfm_sync_plugin_version($show_id);
-					}
-				}
-
-				$to_remove = array_diff($current_shows, $selected_shows);
-
-				if ( !empty($to_remove) ) {
-					foreach ( $to_remove as $show_id ) {
-						$disconnect_show = cfm_disconnect_captivate_show($show_id);
-						if ( $disconnect_show ) {
-							cfm_remove_show($show_id);
+						} else {
+							$output['message'] = esc_html__( "Can't connect to Captivate Sync.", 'text-domain' );
 						}
 					}
-				}
 
-				if ( !empty($success) ) {
-					$output['return'] = $success;
+					cfm_sync_plugin_version( $show_id );
 				}
 			}
 
-			echo json_encode($output);
+			$to_remove = array_diff( $current_shows, $selected_shows );
+
+			if ( ! empty( $to_remove ) ) {
+				foreach ( $to_remove as $show_id ) {
+					$disconnect_show = cfm_disconnect_captivate_show( $show_id );
+					if ( $disconnect_show ) {
+						cfm_remove_show( $show_id );
+					}
+				}
+			}
+
+			if ( ! empty( $success ) ) {
+				$output['return'] = $success;
+			}
+
+			echo wp_json_encode( $output );
 
 			wp_die();
 		}
@@ -242,29 +253,41 @@ if ( ! class_exists( 'CFMH_Hosting_Manage_Shows' ) ) :
 		 * @return void
 		 */
 		public static function sync_shows() {
-			$output = 'Something went wrong! Please refresh the page and try again.';
 
-			if ( isset($_POST['_nonce']) && wp_verify_nonce($_POST['_nonce'], '_cfm_nonce') ) {
-				$current_shows = cfm_get_show_ids();
+			if ( ! current_user_can( 'manage_options' ) ) {
+				echo esc_html__( 'ERROR: Unauthorized request.', 'text-domain' );
+				wp_die();
+			}
+
+			$nonce = isset( $_POST['_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_nonce'] ) ) : '';
+
+			if ( ! $nonce || ! wp_verify_nonce( $nonce, '_cfm_nonce' ) ) {
+				echo esc_html__( 'Something went wrong! Please refresh the page and try again.', 'text-domain' );
+				wp_die();
+			}
+
+			$current_shows = cfm_get_show_ids();
+
+			if ( ! empty( $current_shows ) ) {
 				foreach ( $current_shows as $index => $show_id ) {
 					try {
-						$sync_shows = cfm_sync_shows($show_id);
-						cfm_sync_plugin_version($show_id);
-					} catch (Exception $e) {
-						cfm_generate_log("MANUALSYNC-SHOWINFO ({$show_id})", $e->getMessage());
+						$sync_shows = cfm_sync_shows( $show_id );
+						cfm_sync_plugin_version( $show_id );
+					} catch ( Exception $e ) {
+						cfm_generate_log( "MANUALSYNC-SHOWINFO ({$show_id})", $e->getMessage() );
 						continue;
 					}
 
 					try {
-						$sync_episodes = cfm_sync_episodes($show_id, array('all'));
-					} catch (Exception $e) {
-						cfm_generate_log("MANUALSYNC-EPISODES ({$show_id})", $e->getMessage());
+						$sync_episodes = cfm_sync_episodes( $show_id, array( 'all' ) );
+					} catch ( Exception $e ) {
+						cfm_generate_log( "MANUALSYNC-EPISODES ({$show_id})", $e->getMessage() );
 						continue;
 					}
 				}
-				$output = 'success';
 			}
-			echo $output;
+
+			echo 'success';
 			wp_die();
 		}
 
@@ -275,17 +298,27 @@ if ( ! class_exists( 'CFMH_Hosting_Manage_Shows' ) ) :
 		 * @return void
 		 */
 		public static function sync_show() {
-			$output = 'Something went wrong! Please refresh the page and try again.';
 
-			if ( isset( $_POST['_nonce'] ) && wp_verify_nonce( $_POST['_nonce'], '_cfm_nonce' ) ) {
-				$show_id = isset( $_POST['show_id'] ) ? sanitize_text_field( wp_unslash( $_POST['show_id'] ) ) : '';
-				if ( cfm_is_show_exists($show_id) ) {
-					$sync_shows = cfm_sync_shows($show_id);
-					$sync_episodes = cfm_sync_episodes($show_id, array('all'));
-				}
-				$output = 'success';
+			if ( ! current_user_can( 'manage_options' ) ) {
+				echo esc_html__( 'ERROR: Unauthorized request.', 'text-domain' );
+				wp_die();
 			}
-			echo $output;
+
+			$nonce = isset( $_POST['_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_nonce'] ) ) : '';
+
+			if ( ! $nonce || ! wp_verify_nonce( $nonce, '_cfm_nonce' ) ) {
+				echo esc_html__( 'Something went wrong! Please refresh the page and try again.', 'text-domain' );
+				wp_die();
+			}
+
+			$show_id = isset( $_POST['show_id'] ) ? sanitize_text_field( wp_unslash( $_POST['show_id'] ) ) : '';
+
+			if ( ! empty( $show_id ) && cfm_is_show_exists( $show_id ) ) {
+				$sync_shows    = cfm_sync_shows( $show_id );
+				$sync_episodes = cfm_sync_episodes( $show_id, array( 'all' ) );
+			}
+
+			echo 'success';
 			wp_die();
 		}
 
@@ -594,70 +627,86 @@ if ( ! class_exists( 'CFMH_Hosting_Manage_Shows' ) ) :
 		 */
 		public static function set_show_page() {
 
-			$output = 'Something went wrong! Please refresh the page and try again.';
-
-			if ( isset( $_POST['_nonce'] ) && wp_verify_nonce( $_POST['_nonce'], '_cfm_nonce' ) ) {
-
-				if ( isset( $_POST['show_id'], $_POST['page_id'] ) ) {
-
-					$show_id = sanitize_text_field( wp_unslash( $_POST['show_id'] ) );
-					$page_id = absint( $_POST['page_id'] );
-
-					global $wpdb;
-					$table_name = $wpdb->prefix . 'cfm_shows';
-
-					$count = $wpdb->get_var(
-						$wpdb->prepare(
-							"SELECT COUNT(*)
-							FROM $table_name
-							WHERE cfm_option = 'index_page'
-							AND cfm_value = %d
-							AND cfm_value <> 0",
-							$page_id
-						)
-					);
-
-					if ( $count > 0 ) {
-						$output = 'already_exists';
-					} else {
-						$single_slug = CFMH_Hosting_Settings::get_settings( 'single_slug', 'captivate-podcast' );
-						$sync_slug = ( $page_id !== 0 )
-							? home_url( '/' . get_post_field( 'post_name', $page_id ) . '/' )
-							: home_url( '/' . $single_slug . '/' );
-
-						$index_page_info = [
-							'captivate_sync_url' => esc_url_raw( $sync_slug )
-						];
-
-						$update_index_page = wp_remote_request(
-							CFMH_API_URL . '/shows/' . $show_id . '/sync/url',
-							[
-								'timeout' => 500,
-								'body'    => $index_page_info,
-								'method'  => 'PUT',
-								'headers' => [
-									'Authorization' => 'Bearer ' . get_transient( 'cfm_authentication_token' ),
-								],
-							]
-						);
-
-						// Debugging
-						cfm_generate_log( 'SYNC INDEX PAGE URL', $update_index_page );
-
-						if (
-							! is_wp_error( $update_index_page ) &&
-							isset( $update_index_page['body'] ) &&
-							$update_index_page['body'] !== 'Unauthorized'
-						) {
-							cfm_update_show_info( $show_id, 'index_page', $page_id );
-
-							$output = 'success';
-						}
-					}
-				}
+			if ( ! current_user_can( 'edit_others_posts' ) ) {
+				echo esc_html__( 'ERROR: Unauthorized request.', 'text-domain' );
+				wp_die();
 			}
 
-			echo esc_html( $output );
+			$nonce = isset( $_POST['_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_nonce'] ) ) : '';
+
+			if ( ! $nonce || ! wp_verify_nonce( $nonce, '_cfm_nonce' ) ) {
+				echo esc_html__( 'Something went wrong! Please refresh the page and try again.', 'text-domain' );
+				wp_die();
+			}
+
+			if ( ! isset( $_POST['show_id'], $_POST['page_id'] ) ) {
+				echo esc_html__( 'Missing show or page selection. Please refresh the page and try again.', 'text-domain' );
+				wp_die();
+			}
+
+			$show_id = sanitize_text_field( wp_unslash( $_POST['show_id'] ) );
+			$page_id = absint( $_POST['page_id'] );
+
+			if ( empty( $show_id ) ) {
+				echo esc_html__( 'Invalid show ID. Please refresh the page and try again.', 'text-domain' );
+				wp_die();
+			}
+
+			global $wpdb;
+			$table_name = $wpdb->prefix . 'cfm_shows';
+
+			$count = $wpdb->get_var(
+				$wpdb->prepare(
+					"SELECT COUNT(*)
+					FROM `{$table_name}`
+					WHERE cfm_option = 'index_page'
+					AND cfm_value = %d
+					AND cfm_value <> 0",
+					$page_id
+				)
+			);
+
+			if ( (int) $count > 0 ) {
+				echo 'already_exists';
+				wp_die();
+			}
+
+			$single_slug = CFMH_Hosting_Settings::get_settings( 'single_slug', 'captivate-podcast' );
+			$sync_slug   = ( 0 !== $page_id )
+				? home_url( '/' . get_post_field( 'post_name', $page_id ) . '/' )
+				: home_url( '/' . $single_slug . '/' );
+
+			$index_page_info = array(
+				'captivate_sync_url' => esc_url_raw( $sync_slug ),
+			);
+
+			$update_index_page = wp_remote_request(
+				CFMH_API_URL . '/shows/' . $show_id . '/sync/url',
+				array(
+					'timeout' => 500,
+					'body'    => $index_page_info,
+					'method'  => 'PUT',
+					'headers' => array(
+						'Authorization' => 'Bearer ' . get_transient( 'cfm_authentication_token' ),
+					),
+				)
+			);
+
+			// Debugging.
+			cfm_generate_log( 'SYNC INDEX PAGE URL', $update_index_page );
+
+			if (
+				is_wp_error( $update_index_page ) ||
+				! is_array( $update_index_page ) ||
+				'Unauthorized' === wp_remote_retrieve_body( $update_index_page )
+			) {
+				echo esc_html__( 'Something went wrong! Please refresh the page and try again.', 'text-domain' );
+				wp_die();
+			}
+
+			cfm_update_show_info( $show_id, 'index_page', $page_id );
+
+			echo 'success';
 			wp_die();
 		}
 
@@ -669,29 +718,34 @@ if ( ! class_exists( 'CFMH_Hosting_Manage_Shows' ) ) :
 		 */
 		public static function set_show_author() {
 
-			$output = 'Something went wrong! Please refresh the page and try again.';
-
-			if ( isset( $_POST['_nonce'] ) && wp_verify_nonce( $_POST['_nonce'], '_cfm_nonce' ) ) {
-
-				if ( current_user_can( 'edit_others_posts' ) ) {
-
-					if ( isset( $_POST['show_id'], $_POST['author_id'] ) ) {
-
-						$show_id   = sanitize_text_field( wp_unslash( $_POST['show_id'] ) );
-						$author_id = absint( $_POST['author_id'] );
-
-						if ( get_user_by( 'ID', $author_id ) !== false ) {
-							cfm_update_show_info( $show_id, 'wp_author_id', $author_id );
-
-							$output = 'success';
-						}
-					}
-				} else {
-					$output = 'You do not have permission to perform this action.';
-				}
+			if ( ! current_user_can( 'edit_others_posts' ) ) {
+				echo esc_html__( 'ERROR: Unauthorized request.', 'text-domain' );
+				wp_die();
 			}
 
-			echo esc_html( $output );
+			$nonce = isset( $_POST['_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_nonce'] ) ) : '';
+
+			if ( ! $nonce || ! wp_verify_nonce( $nonce, '_cfm_nonce' ) ) {
+				echo esc_html__( 'Something went wrong! Please refresh the page and try again.', 'text-domain' );
+				wp_die();
+			}
+
+			if ( ! isset( $_POST['show_id'], $_POST['author_id'] ) ) {
+				echo esc_html__( 'Missing show or author selection. Please refresh the page and try again.', 'text-domain' );
+				wp_die();
+			}
+
+			$show_id   = sanitize_text_field( wp_unslash( $_POST['show_id'] ) );
+			$author_id = absint( $_POST['author_id'] );
+
+			if ( empty( $show_id ) || false === get_user_by( 'ID', $author_id ) ) {
+				echo esc_html__( 'You do not have permission to perform this action.', 'text-domain' );
+				wp_die();
+			}
+
+			cfm_update_show_info( $show_id, 'wp_author_id', $author_id );
+
+			echo 'success';
 			wp_die();
 		}
 
@@ -703,22 +757,34 @@ if ( ! class_exists( 'CFMH_Hosting_Manage_Shows' ) ) :
 		 */
 		public static function set_display_episodes() {
 
-			$output = 'Something went wrong! Please refresh the page and try again.';
-
-			if ( isset( $_POST['_nonce'] ) && wp_verify_nonce( $_POST['_nonce'], '_cfm_nonce' ) ) {
-
-				if ( isset( $_POST['show_id'], $_POST['display_episodes'] ) ) {
-
-					$show_id = sanitize_text_field( wp_unslash( $_POST['show_id'] ) );
-					$display_episodes = absint( $_POST['display_episodes'] );
-
-					cfm_update_show_info( $show_id, 'display_episodes', $display_episodes );
-
-					$output = 'success';
-				}
+			if ( ! current_user_can( 'edit_others_posts' ) ) {
+				echo esc_html__( 'ERROR: Unauthorized request.', 'text-domain' );
+				wp_die();
 			}
 
-			echo esc_html( $output );
+			$nonce = isset( $_POST['_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_nonce'] ) ) : '';
+
+			if ( ! $nonce || ! wp_verify_nonce( $nonce, '_cfm_nonce' ) ) {
+				echo esc_html__( 'Something went wrong! Please refresh the page and try again.', 'text-domain' );
+				wp_die();
+			}
+
+			if ( ! isset( $_POST['show_id'], $_POST['display_episodes'] ) ) {
+				echo esc_html__( 'Missing show or episode display setting. Please refresh the page and try again.', 'text-domain' );
+				wp_die();
+			}
+
+			$show_id          = sanitize_text_field( wp_unslash( $_POST['show_id'] ) );
+			$display_episodes = absint( $_POST['display_episodes'] );
+
+			if ( empty( $show_id ) ) {
+				echo esc_html__( 'Invalid show ID. Please refresh the page and try again.', 'text-domain' );
+				wp_die();
+			}
+
+			cfm_update_show_info( $show_id, 'display_episodes', $display_episodes );
+
+			echo 'success';
 			wp_die();
 		}
 
@@ -729,6 +795,15 @@ if ( ! class_exists( 'CFMH_Hosting_Manage_Shows' ) ) :
 		 * @return string
 		 */
 		public static function load_show_settings() {
+
+			if ( ! current_user_can( 'edit_others_posts' ) ) {
+				?>
+				<div class="cfm-alert cfm-alert-error">
+					<span class="alert-icon"></span> <span class="alert-text"><strong>ERROR:</strong> Unauthorized request.</span>
+				</div>
+				<?php
+				wp_die();
+			}
 
 			if ( isset( $_POST['_nonce'] ) && wp_verify_nonce( $_POST['_nonce'], '_cfm_nonce' ) ) :
 
@@ -866,38 +941,51 @@ if ( ! class_exists( 'CFMH_Hosting_Manage_Shows' ) ) :
 		 */
 		public static function save_show_settings() {
 
-			$output = 'Something went wrong! Please refresh the page and try again.';
-
-			if ( isset( $_POST['_nonce'] ) && wp_verify_nonce( $_POST['_nonce'], '_cfm_nonce' ) ) {
-				if ( isset( $_POST['show_id'] ) ) {
-
-					$show_id = sanitize_text_field( wp_unslash( $_POST['show_id'] ) );
-
-					if ( isset( $_POST['use_artwork'] ) ) {
-						cfm_update_show_info( $show_id, 'use_artwork_as_featured_image', sanitize_text_field( wp_unslash( $_POST['use_artwork'] ) ) );
-					}
-
-					if ( isset( $_POST['se_num'] ) ) {
-						cfm_update_show_info( $show_id, 'season_episode_number_enable', sanitize_text_field( wp_unslash( $_POST['se_num'] ) ) );
-					}
-
-					if ( isset( $_POST['se_num_text'] ) ) {
-						cfm_update_show_info( $show_id, 'season_episode_number_text', wp_filter_kses( wp_unslash( $_POST['se_num_text'] ) ) );
-					}
-
-					if ( isset( $_POST['bonus_trailer_text'] ) ) {
-						cfm_update_show_info( $show_id, 'bonus_trailer_text', wp_filter_kses( wp_unslash( $_POST['bonus_trailer_text'] ) ) );
-					}
-
-					if ( isset( $_POST['episode_video'] ) ) {
-						cfm_update_show_info( $show_id, 'episode_video_enable', sanitize_text_field( wp_unslash( $_POST['episode_video'] ) ) );
-					}
-
-					$output = 'success';
-				}
+			if ( ! current_user_can( 'edit_others_posts' ) ) {
+				echo esc_html__( 'ERROR: Unauthorized request.', 'text-domain' );
+				wp_die();
 			}
 
-			echo esc_html( $output );
+			$nonce = isset( $_POST['_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_nonce'] ) ) : '';
+
+			if ( ! $nonce || ! wp_verify_nonce( $nonce, '_cfm_nonce' ) ) {
+				echo esc_html__( 'Something went wrong! Please refresh the page and try again.', 'text-domain' );
+				wp_die();
+			}
+
+			if ( ! isset( $_POST['show_id'] ) ) {
+				echo esc_html__( 'Missing show selection. Please refresh the page and try again.', 'text-domain' );
+				wp_die();
+			}
+
+			$show_id = sanitize_text_field( wp_unslash( $_POST['show_id'] ) );
+
+			if ( empty( $show_id ) ) {
+				echo esc_html__( 'Invalid show ID. Please refresh the page and try again.', 'text-domain' );
+				wp_die();
+			}
+
+			if ( isset( $_POST['use_artwork'] ) ) {
+				cfm_update_show_info( $show_id, 'use_artwork_as_featured_image', sanitize_text_field( wp_unslash( $_POST['use_artwork'] ) ) );
+			}
+
+			if ( isset( $_POST['se_num'] ) ) {
+				cfm_update_show_info( $show_id, 'season_episode_number_enable', sanitize_text_field( wp_unslash( $_POST['se_num'] ) ) );
+			}
+
+			if ( isset( $_POST['se_num_text'] ) ) {
+				cfm_update_show_info( $show_id, 'season_episode_number_text', wp_filter_kses( wp_unslash( $_POST['se_num_text'] ) ) );
+			}
+
+			if ( isset( $_POST['bonus_trailer_text'] ) ) {
+				cfm_update_show_info( $show_id, 'bonus_trailer_text', wp_filter_kses( wp_unslash( $_POST['bonus_trailer_text'] ) ) );
+			}
+
+			if ( isset( $_POST['episode_video'] ) ) {
+				cfm_update_show_info( $show_id, 'episode_video_enable', sanitize_text_field( wp_unslash( $_POST['episode_video'] ) ) );
+			}
+
+			echo 'success';
 			wp_die();
 		}
 

@@ -576,28 +576,37 @@ class CFM_Hosting_Shortcode {
 
 			if ( in_array( $a['pagination'], array( 'numbers', 'show' ), true ) ) {
 
-				$pagination = paginate_links(
-					array(
-						'base'      => str_replace(
-							999999999,
-							'%#%',
-							esc_url( get_pagenum_link( 999999999 ) )
-						),
-						'format'    => '?paged=%#%',
-						'current'   => $paged,
-						'total'     => $episodes->max_num_pages,
-						'mid_size'  => 1,
-						'prev_text' => __( 'Previous', 'captivate' ),
-						'next_text' => __( 'Next', 'captivate' ),
-						'type'      => 'list',
-					)
-				);
+				if ( isset( $episodes ) && $episodes instanceof WP_Query && $episodes->max_num_pages > 1 ) {
+					$current_paged = max(
+						1,
+						(int) get_query_var( 'paged' ),
+						(int) get_query_var( 'page' ),
+						isset( $paged ) ? (int) $paged : 0
+					);
 
-				if ( $pagination ) {
+					$prev_paged         = get_query_var( 'paged' );
+					$prev_max_num_pages = isset( $GLOBALS['wp_query']->max_num_pages ) ? $GLOBALS['wp_query']->max_num_pages : 0;
 
-					$output .= '<div id="cfm-pagination-' . esc_attr( $i ) . '" class="cfm-episodes-pagination">';
-					$output .= $pagination;
-					$output .= '</div>';
+					set_query_var( 'paged', $current_paged );
+					$GLOBALS['wp_query']->max_num_pages = (int) $episodes->max_num_pages;
+
+					$pagination = get_the_posts_pagination(
+						array(
+							'mid_size'           => 1,
+							'prev_text'          => __( 'Previous', 'captivate' ),
+							'next_text'          => __( 'Next', 'captivate' ),
+							'screen_reader_text' => __( 'Episodes navigation', 'captivate' ),
+						)
+					);
+
+					$GLOBALS['wp_query']->max_num_pages = $prev_max_num_pages;
+					set_query_var( 'paged', $prev_paged );
+
+					if ( $pagination ) {
+						$output .= '<div id="cfm-pagination-' . esc_attr( $i ) . '" class="cfm-episodes-pagination">';
+						$output .= $pagination;
+						$output .= '</div>';
+					}
 				}
 			}
 

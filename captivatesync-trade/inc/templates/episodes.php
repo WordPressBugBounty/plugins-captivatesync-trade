@@ -126,7 +126,7 @@
 									}
 									else {
 										if ( 'future' == $post_status ) {
-											$episode_status = "<span class='status scheduled'><i class='far fa-clock'></i>{$episode_expiration}{$episode_private}Scheduled" . $cfm_episode_amie_status_icon . "</span>";
+											$episode_status = "<span class='status scheduled'><i class='far fa-clock me-1'></i>{$episode_expiration}{$episode_private}Scheduled" . $cfm_episode_amie_status_icon . "</span>";
 										}
 										elseif ( 'publish' == $post_status ) {
 											$episode_status = "<span class='status published'><i class='fa-light fa-circle-check'></i> {$episode_expiration}{$episode_private}Published" . $cfm_episode_amie_status_icon . "</span>";

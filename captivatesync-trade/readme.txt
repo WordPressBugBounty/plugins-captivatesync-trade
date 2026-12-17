@@ -3,7 +3,7 @@ Contributors: Kieran McKeefery, Mark Asquith, Captivate Audio Ltd
 Tags: podcast, podcasting, podcaster, itunes, captivate, CaptivateFM, powerpress, blubrry, Buzzsprout, Libsyn
 Requires at least: 5.7.0
 Tested up to: 7.1.5
-Stable tag: 3.3.5
+Stable tag: 3.3.6
 
 Captivate Sync™ is a WordPress plugin maintained and developed by Captivate, part of the Rebel Base Media family. With our background in Podcast Websites, WordPress development and podcast hosting, hundreds of independent podcasters trust Captivate Sync™ and Captivate to power their podcast brands everyday.
 
@@ -99,6 +99,17 @@ To install Captivate Sync™ manually, please follow these steps:
 2. List of your episodes that are synced to your website.
 
 == Changelog ==
+
+= 3.3.6 =
+* Released on 14/12/2026
+* Security Improvement: Fixed an issue where the webhook security can be disclosed by unauthorized user with assigned show.
+* Security Improvement: Added webhook verification on episode deletion so episodes are only trashed in WordPress when deleted via webhook from Captivate, belong to the expected show, and pass security verification.
+* Security Improvement: Hardened Captivate episode retrieval and sync handling to validate API responses, safely support create and update upserts while preventing duplicates.
+* Security Improvement: Added permission and nonce verification across AJAX actions (remove_authentication, create_authentication, save_settings, etc.), with early error responses to prevent stuck loading states.
+* Security Improvement: Standardized input unslashing and sanitization.
+* Bug Fix: Fixed an issue with the shortcode episode list pagination on custom queries and static pages not displaying properly.
+* Improved episode auto-sync via webhook to ensure new episodes are fetched promptly and reliably.
+* Minor UI improvements
 
 = 3.3.5 =
 * Released on 30/11/2026

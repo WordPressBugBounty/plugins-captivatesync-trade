@@ -24,69 +24,85 @@ if ( ! class_exists( 'CFMH_Hosting_Settings' ) ) :
 		 */
 		public static function save_settings() {
 
-			$output = 'Something went wrong! Please refresh the page and try again.';
+			if ( ! current_user_can( 'manage_options' ) ) {
+				echo esc_html__( 'ERROR: Unauthorized request.', 'text-domain' );
+				wp_die();
+			}
 
-			if ( isset( $_POST['_nonce'] ) && wp_verify_nonce( $_POST['_nonce'], '_cfm_nonce' ) ) {
+			$nonce = isset( $_POST['_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_nonce'] ) ) : '';
 
-				$form_data = $_POST['form_data'];
-				$general_settings = array();
-				$shows = cfm_get_shows();
-				$index_page_info = array();
+			if ( ! $nonce || ! wp_verify_nonce( $nonce, '_cfm_nonce' ) ) {
+				echo esc_html__( 'Something went wrong! Please refresh the page and try again.', 'text-domain' );
+				wp_die();
+			}
 
-				if ( is_array( $form_data ) && ! empty( $form_data ) ) {
-					foreach ( $form_data as $row ) {
-						$name = sanitize_text_field( wp_unslash( $row['name'] ) );
-						$value = $row['value'];
+			if ( ! isset( $_POST['form_data'] ) ) {
+				echo esc_html__( 'Missing settings data. Please refresh the page and try again.', 'text-domain' );
+				wp_die();
+			}
 
-						// make sure 'slugs' will be saved as slug.
-						if ( 'archive_slug' == $name || 'category_archive_slug' == $name || 'tag_archive_slug' == $name ) {
-							$general_settings[$name] = sanitize_title( wp_unslash( $value ) );
-						}
-						else if ( 'single_slug' == $name ) {
-							$general_settings[$name] = sanitize_title( wp_unslash( $value ) );
+			// Unslash serialized form array before processing each row.
+			$form_data = wp_unslash( $_POST['form_data'] );
 
-							// get shows with 0 index_page.
-							if ( ! empty( $shows ) ) {
-								foreach ( $shows as $show ) {
-									// update captivate shows URL that isn't mapped.
-									if ( '0' == $show['index_page'] || '' == $show['index_page'] ) {
-										$index_page_info['captivate_sync_url'] = get_bloginfo( 'url' ) . '/' . sanitize_title( wp_unslash( $value ) ) . '/';
+			if ( ! is_array( $form_data ) || empty( $form_data ) ) {
+				echo esc_html__( 'Invalid settings data. Please refresh the page and try again.', 'text-domain' );
+				wp_die();
+			}
 
-										$update_index_page = wp_remote_request( CFMH_API_URL . '/shows/' . $show['id'] . '/sync/url', array(
-											'timeout' => 500,
-											'body'    => $index_page_info,
-											'method'  => 'PUT',
-											'headers' => array(
-												'Authorization' => 'Bearer ' . get_transient( 'cfm_authentication_token' ),
-											),
-										) );
+			$general_settings = array();
+			$shows            = cfm_get_shows();
+			$index_page_info  = array();
 
-										// Debugging.
-										cfm_generate_log( 'SETTINGS - UPDATE INDEX PAGE', $update_index_page );
-									}
-								}
+			foreach ( $form_data as $row ) {
+				if ( ! is_array( $row ) || ! isset( $row['name'], $row['value'] ) ) {
+					continue;
+				}
+
+				$name  = sanitize_text_field( $row['name'] );
+				$value = $row['value'];
+
+				// Make sure slugs are saved as slugs.
+				if ( 'archive_slug' === $name || 'category_archive_slug' === $name || 'tag_archive_slug' === $name ) {
+					$general_settings[ $name ] = sanitize_title( $value );
+				} elseif ( 'single_slug' === $name ) {
+					$slug                        = sanitize_title( $value );
+					$general_settings[ $name ] = $slug;
+
+					// Get shows with no index_page assigned.
+					if ( ! empty( $shows ) ) {
+						foreach ( $shows as $show ) {
+							// Update Captivate shows URL that is not mapped.
+							if ( '0' == $show['index_page'] || '' == $show['index_page'] ) {
+								$index_page_info['captivate_sync_url'] = home_url( '/' . $slug . '/' );
+
+								$update_index_page = wp_remote_request(
+									CFMH_API_URL . '/shows/' . $show['id'] . '/sync/url',
+									array(
+										'timeout' => 500,
+										'body'    => $index_page_info,
+										'method'  => 'PUT',
+										'headers' => array(
+											'Authorization' => 'Bearer ' . get_transient( 'cfm_authentication_token' ),
+										),
+									)
+								);
+
+								// Debugging.
+								cfm_generate_log( 'SETTINGS - UPDATE INDEX PAGE', $update_index_page );
 							}
 						}
-						// accept extra whitespace for season and episode number text format.
-						else if ( 'season_episode_number_text' == $name ) {
-							$general_settings[$name] = wp_unslash( wp_filter_kses( $value ) );
-						}
-						else if ( 'bonus_trailer_text' == $name ) {
-							$general_settings[$name] = wp_unslash( wp_filter_kses( $value ) );
-						}
-						else {
-							$general_settings[$name] = sanitize_text_field( wp_unslash( $value ) );
-						}
 					}
-
-					update_option( 'cfm_general_settings', $general_settings );
-
-					$output = 'success';
+				} elseif ( 'season_episode_number_text' === $name || 'bonus_trailer_text' === $name ) {
+					// Accept extra whitespace for season/episode and bonus/trailer text formats.
+					$general_settings[ $name ] = wp_filter_kses( $value );
+				} else {
+					$general_settings[ $name ] = sanitize_text_field( $value );
 				}
 			}
 
-			echo $output;
+			update_option( 'cfm_general_settings', $general_settings );
 
+			echo 'success';
 			wp_die();
 		}
 

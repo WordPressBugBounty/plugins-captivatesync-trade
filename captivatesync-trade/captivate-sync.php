@@ -3,7 +3,7 @@
  Plugin Name:  Captivate Sync&trade;
  Plugin URI:   https://captivate.fm/sync
  Description:  Captivate Sync&trade; is the WordPress podcasting plugin from Captivate.fm. Publish directly from your WordPress site or your Captivate podcast hosting account and stay in-sync wherever you are!
- Version:      3.3.5
+ Version:      3.3.6
  Author:       Captivate Audio Ltd
  Author URI:   https://www.captivate.fm
  **/
@@ -21,7 +21,7 @@ if ( ! defined( 'CFMH_URL' ) ) {
 }
 
 if ( ! defined( 'CFMH_VERSION' ) ) {
-	define( 'CFMH_VERSION', '3.3.5' );
+	define( 'CFMH_VERSION', '3.3.6' );
 }
 
 if ( ! defined( 'CFMH_API_URL' ) ) {
@@ -164,16 +164,15 @@ if ( ! class_exists( 'CFM_Hosting' ) ) :
 							break;
 						case 'DELETE':
 							// Verify deletion with Captivate before trashing or deleting the local episode.
-							if ( function_exists( 'cfm_verify_episode_deleted' ) ) {
-								$verified = cfm_verify_episode_deleted( $show_id, $episode_id );
-								if ( true !== $verified ) {
-									return new WP_Error(
-										'captivate_sync_unverified_delete',
-										__( 'Episode deletion could not be verified with Captivate.', 'captivate-sync' ),
-										array( 'status' => 409 )
-									);
-								}
+							$verified = cfm_verify_episode_deleted( $show_id, $episode_id );
+							if ( true !== $verified ) {
+								return new WP_Error(
+									'captivate_sync_unverified_delete',
+									__( 'Episode deletion could not be verified with Captivate.', 'captivate-sync' ),
+									array( 'status' => 409 )
+								);
 							}
+
 							cfm_sync_wp_episode( $show_id, $episode_id, 'delete' );
 							break;
 						default:
@@ -194,6 +193,7 @@ if ( ! class_exists( 'CFM_Hosting' ) ) :
 						200
 					);
 				} else {
+					// This is called when show settings is saved.
 					if ( 'UPDATE' === $event_operation ) {
 						// sync show information.
 						cfm_sync_shows( $show_id );

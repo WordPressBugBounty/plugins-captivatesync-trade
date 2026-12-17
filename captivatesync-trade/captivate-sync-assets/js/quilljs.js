@@ -153,6 +153,7 @@
 			type: 'post',
 			data: {
 				action: 'change-shownotes-template',
+				_nonce: cfmsync.ajaxnonce,
 				show_id: cfmsync.CFMH_SHOWID,
 				template_name: data_reference,
 			},
@@ -225,6 +226,7 @@
 				type: 'post',
 				data: {
 					action: 'insert-static-block',
+					_nonce: cfmsync.ajaxnonce,
 					show_id: cfmsync.CFMH_SHOWID,
 					post_id: post_id,
 					data_reference: data_reference,
@@ -309,6 +311,7 @@
 				type: 'post',
 				data: {
 					action: 'insert-static-shortcode',
+					_nonce: cfmsync.ajaxnonce,
 					show_id: cfmsync.CFMH_SHOWID,
 					post_id: post_id,
 					data_reference: data_reference,
@@ -489,6 +492,7 @@
 			type: 'post',
 			data: {
 				action: 'render-dt-variables',
+				_nonce: cfmsync.ajaxnonce,
 				show_id: cfmsync.CFMH_SHOWID,
 				post_id: $('input[name=post_id]').val(),
 				content: shownotes_textarea.value,
@@ -496,17 +500,19 @@
 			success: function(response) {
 				if ( 'error' == response ) {
 					cfmsync_toaster('error', 'Error loading the editor, please refresh the page.');
+					return;
 				}
-				else {
+
+				try {
 					var dt_vars = JSON.parse(response);
 
 					$.each(dt_vars, function (i, val) {
-						// quill.history.ignoreChange = true;
 						quill.history.ignoreChange = false;
 						var name_human = ( null != val && '' != val ) ? val : 'Unrecognized Variable';
-						$('[data-dt-name='+ cfm_convert_to_slug(i) + '] span').text(name_human);
+						$('[data-dt-name="' + cfm_convert_to_slug(i) + '"] span').text(name_human);
 					});
-
+				} catch ( e ) {
+					cfmsync_toaster('error', 'Error loading the editor, please refresh the page.');
 				}
 			}
 		});

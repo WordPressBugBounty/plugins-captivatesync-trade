@@ -10,7 +10,7 @@ Contributors: Kieran McKeefery, Mark Asquith, Captivate Audio Ltd
 Tags: podcast, podcasting, podcaster, itunes, captivate, CaptivateFM, powerpress, blubrry, Buzzsprout, Libsyn
 Requires at least: 5.7.0
 Tested up to: 7.1.5
-Stable tag: 3.3.5</p>
+Stable tag: 3.3.6</p>
 
 <p>Captivate Sync™ is a WordPress plugin maintained and developed by Captivate, part of the Rebel Base Media family. With our background in Podcast Websites, WordPress development and podcast hosting, hundreds of independent podcasters trust Captivate Sync™ and Captivate to power their podcast brands everyday.</p>
 
@@ -128,19 +128,32 @@ Captivate Sync™ is our dedicated free plugin for self-hosted WordPress podcast
 
 <p>== Changelog ==</p>
 
+<p>= 3.3.6 =</p>
+<ul>
+	<li>Released on 14/12/2026</li>
+	<li>Security Improvement: Fixed an issue where the webhook security can be disclosed by unauthorized user with assigned show.</li>
+	<li>Security Improvement: Added webhook verification on episode deletion so episodes are only trashed in WordPress when deleted via webhook from Captivate, belong to the expected show, and pass security verification.</li>
+	<li>Security Improvement: Hardened Captivate episode retrieval and sync handling to validate API responses, safely support create and update upserts while preventing duplicates.</li>
+	<li>Security Improvement: Added permission and nonce verification across AJAX actions (remove_authentication, create_authentication, save_settings, etc.), with early error responses to prevent stuck loading states.</li>
+	<li>Standardized input unslashing and sanitization.</li>
+	<li>Bug Fix: Fixed an issue with the shortcode episode list pagination on custom queries and static pages not displaying properly.</li>
+	<li>Improved episode auto-sync via webhook to ensure new episodes are fetched promptly and reliably.</li>
+	<li>Minor UI improvements</li>
+</ul>
+
 <p>= 3.3.5 =</p>
 <ul>
 	<li>Released on 30/11/2026</li>
-	<li>* Security Improvement: Secure sync webhook permissions, sync key checks, input validation, and show-scoped episode deletion.</li>
-	<li>* Bug Fix: Fixed an issue on some sites where the shortcode responsible for checking private_episode status was causing the episodes list to load slowly.</li>
+	<li>Security Improvement: Secure sync webhook permissions, sync key checks, input validation, and show-scoped episode deletion.</li>
+	<li>Bug Fix: Fixed an issue on some sites where the shortcode responsible for checking private_episode status was causing the episodes list to load slowly.</li>
 </ul>
 
 <p>= 3.3.4 =</p>
 <ul>
 	<li>Released on 16/11/2026</li>
-	<li>* Bug Fix: Fixed an issue where the featured image alt text was incorrectly escaped as a URL instead of displaying the episode title when using Captivate artwork.</li>
-	<li>* Bug Fix: Fixed an issue where episode artwork was not displayed in the shortcode Load More results when Use Artwork as Featured Image was enabled.</li>
-	<li>* Improvement: Refactored the episode list shortcode and AJAX Load More functionality to improve performance, reduce redundant database queries, and eliminate duplicated rendering logic.</li>
+	<li>Bug Fix: Fixed an issue where the featured image alt text was incorrectly escaped as a URL instead of displaying the episode title when using Captivate artwork.</li>
+	<li>Bug Fix: Fixed an issue where episode artwork was not displayed in the shortcode Load More results when Use Artwork as Featured Image was enabled.</li>
+	<li>Improvement: Refactored the episode list shortcode and AJAX Load More functionality to improve performance, reduce redundant database queries, and eliminate duplicated rendering logic.</li>
 </ul>
 
 <p>= 3.3.3 =</p>
